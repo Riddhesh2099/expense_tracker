@@ -18,6 +18,7 @@ import {
   GoogleAuthProvider,
   getRedirectResult,
   onAuthStateChanged,
+  signInAnonymously,
   signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
@@ -33,7 +34,10 @@ import {
   Download,
   Eye,
   Filter,
+  KeyRound,
   LogOut,
+  Plane,
+  Wallet,
   Moon,
   Pencil,
   Plus,
@@ -58,6 +62,8 @@ import {
 } from "./lib";
 import { SplitApp } from "./SplitPage";
 import { enterGuestPreview, exitGuestPreview, isGuest } from "./store";
+import { TripsApp } from "./TripPage";
+import { normalizeCode, pendingTripCode, setPendingTripCode } from "./tripCrypto";
 import type { Category, DateRange, Expense, SortKey } from "./types";
 
 const defaultCategories = [
@@ -121,8 +127,11 @@ export function App() {
     });
   }, []);
 
+  // Trip-code guests (anonymous sign-in) only use trips: don't seed personal categories for them.
+  const tripOnly = Boolean(user?.isAnonymous) && !isGuest;
+
   useEffect(() => {
-    if (!db || !user) return;
+    if (!db || !user || tripOnly) return;
     const firestore = db;
 
     const categoryQuery = query(collection(firestore, "users", user.uid, "categories"), orderBy("name"));
@@ -181,7 +190,7 @@ export function App() {
       unsubscribeCategories();
       unsubscribeExpenses();
     };
-  }, [user]);
+  }, [user, tripOnly]);
 
   const categoryById = useMemo(
     () => new Map(categories.map((category) => [category.id, category])),
@@ -261,6 +270,13 @@ export function App() {
   const path = window.location.pathname.replace(/\/+$/, "") || "/";
   if (path === "/cli-login") {
     return <CliLogin user={user} />;
+  }
+  if (path === "/trip" || path === "/trips" || path === "/join" || (path === "/" && pendingTripCode())) {
+    return <TripsApp user={user} />;
+  }
+  if (tripOnly) {
+    // A trip-code guest has no personal space; everything else leads back to their trips.
+    return <TripsApp user={user} />;
   }
   if (path === "/split") {
     return <SplitApp user={user} categories={categories} />;
@@ -543,7 +559,7 @@ function AuthScreen() {
       <form className="auth-panel" onSubmit={submit}>
         <BarChart3 size={32} />
         <h1>Ridventure</h1>
-        <p>Your travel toolkit: expenses today, splitting and flights next. Sign in from any phone or browser.</p>
+        <p>Your travel toolkit: everyday expenses, shared splits and encrypted trip spaces. Sign in from any phone or browser.</p>
         <input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="Email" required />
         <input
           type="password"
@@ -563,6 +579,7 @@ function AuthScreen() {
         <button className="link-button" type="button" onClick={() => setMode(mode === "login" ? "signup" : "login")}>
           {mode === "login" ? "Create a new account" : "Use an existing account"}
         </button>
+        <TripCodeEntry />
       </form>
       <button
         className="icon-only ghost guest-fab"
@@ -574,6 +591,59 @@ function AuthScreen() {
         <Eye size={20} />
       </button>
     </main>
+  );
+}
+
+/**
+ * "Part of a group?" on the sign-in page. The code is kept for this tab only and the person is signed in
+ * anonymously (no account), then the Trips page joins with it. If anonymous sign-in isn't enabled in Firebase,
+ * they sign in normally and the same pending code joins right after.
+ */
+function TripCodeEntry() {
+  const fromLink = window.location.pathname === "/join" ? (normalizeCode(window.location.hash) ?? "") : "";
+  const [code, setCode] = useState(fromLink);
+  const [message, setMessage] = useState(fromLink ? "You were invited to a trip. Join with no account, or sign in above." : "");
+  const [busy, setBusy] = useState(false);
+
+  async function join() {
+    const normalized = normalizeCode(code);
+    if (!normalized) return setMessage("That doesn't look like a trip code. It's 36 characters, like 0f8fad5b-d9cb-….");
+    setPendingTripCode(normalized);
+    if (isGuest) return window.location.assign("/trips");
+    if (!auth) return;
+    setBusy(true);
+    try {
+      await signInAnonymously(auth);
+    } catch (caught) {
+      setBusy(false);
+      const disabled = caught instanceof Error && "code" in caught && String(caught.code).includes("operation-not-allowed");
+      setMessage(
+        disabled
+          ? "Joining without an account isn't switched on yet. Sign in above and you'll join this trip right after."
+          : authErrorMessage(caught, "Couldn't join the trip."),
+      );
+    }
+  }
+
+  return (
+    <div className="trip-entry">
+      <div className="divider">part of a group?</div>
+      <div className="trip-entry-row">
+        <input
+          value={code}
+          onChange={(event) => setCode(event.target.value)}
+          placeholder="Enter trip code"
+          autoComplete="off"
+          spellCheck={false}
+          aria-label="Trip code"
+        />
+        <button type="button" className="accent-button" onClick={join} disabled={busy || !code.trim()}>
+          <KeyRound size={16} />
+          Join
+        </button>
+      </div>
+      {message && <p className="hint small">{message}</p>}
+    </div>
   );
 }
 
@@ -982,19 +1052,13 @@ function TopbarActions() {
   );
 }
 
-const HUB_APPS = [
-  { href: "/expenses", title: "Expenses", blurb: "Log spends in ₹, budgets per category, charts, CSV export.", ready: true },
-  { href: "/split", title: "Split", blurb: "Splitwise-style shared trip costs and settle-ups.", ready: true },
-  { href: null, title: "Flights", blurb: "Search flights and compare prices across sellers.", ready: false },
-];
-
 function Hub({ user, monthTotal }: { user: User; monthTotal: number }) {
   return (
     <main className="shell">
       <header className="topbar">
         <div>
           <p className="eyebrow">Ridventure</p>
-          <h1>Travel</h1>
+          <h1 className="brand-title">Travel</h1>
         </div>
         <TopbarActions />
       </header>
@@ -1007,22 +1071,44 @@ function Hub({ user, monthTotal }: { user: User; monthTotal: number }) {
           </>
         )}
       </p>
-      <section className="hub-grid">
-        {HUB_APPS.map((app) =>
-          app.ready && app.href ? (
-            <a className="panel hub-card" href={app.href} key={app.title}>
-              <h2>{app.title}</h2>
-              <p>{app.blurb}</p>
-              {app.title === "Expenses" && <strong>{formatMoney(monthTotal)} this month</strong>}
-            </a>
-          ) : (
-            <div className="panel hub-card disabled" key={app.title}>
-              <h2>{app.title}</h2>
-              <p>{app.blurb}</p>
-              <span className="soon">Coming soon</span>
+      <section className="hub-tiles">
+        <div className="hub-tile general">
+          <div className="hub-tile-head">
+            <span className="hub-tile-icon">
+              <Wallet size={22} />
+            </span>
+            <div>
+              <h2>General</h2>
+              <p>Everyday spending and shared costs.</p>
             </div>
-          ),
-        )}
+          </div>
+          <a className="hub-link" href="/expenses">
+            <strong>Expenses</strong>
+            <span>{formatMoney(monthTotal)} this month · budgets, charts, CSV</span>
+          </a>
+          <a className="hub-link" href="/split">
+            <strong>Split</strong>
+            <span>Splitwise-style groups and settle-ups</span>
+          </a>
+        </div>
+        <a className="hub-tile trip" href="/trips">
+          <div className="hub-tile-head">
+            <span className="hub-tile-icon">
+              <Plane size={22} />
+            </span>
+            <div>
+              <h2>Trips</h2>
+              <p>One shared space per trip, opened with a code.</p>
+            </div>
+          </div>
+          <ul className="hub-features">
+            <li>Split costs in any currency, settle in yours</li>
+            <li>Live currency converter</li>
+            <li>Photo albums and links in one place</li>
+            <li>End-to-end encrypted</li>
+          </ul>
+          <span className="hub-cta">Open trips →</span>
+        </a>
       </section>
     </main>
   );

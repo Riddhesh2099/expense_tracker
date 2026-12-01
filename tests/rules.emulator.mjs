@@ -142,3 +142,128 @@ test("users/{uid}: only the owner can read and write", async () => {
   assert.equal(await call("GET", "users/alice/expenses/e1"), 403);
   assert.equal(await call("POST", "users/alice/expenses?documentId=e2", { uid: "bob", fields: expense }), 403);
 });
+
+// ---------- trips (end-to-end encrypted; rules gate membership) ----------
+
+const DB = `projects/${PROJECT}/databases/(default)/documents`;
+const str = (s) => ({ stringValue: s });
+const env = { iv: str("aXZpdml2aXZpdml2"), c: str("Y2lwaGVydGV4dA==") }; // shape only; rules never see plaintext
+const hash = (seed) => Buffer.from(seed).toString("hex").padEnd(64, "0").slice(0, 64);
+
+// One atomic commit. Each write: [path, fields, serverTimeFields[]]. Creates only (fails if the doc exists).
+const tripCommit = (uid, writes) =>
+  fetch(`${DOCS}:commit`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(uid && { Authorization: `Bearer ${tokenFor(uid)}` }) },
+    body: JSON.stringify({
+      writes: writes.map(([path, fields, stamps = []]) => ({
+        update: { name: `${DB}/${path}`, fields },
+        currentDocument: { exists: false },
+        updateTransforms: stamps.map((fieldPath) => ({ fieldPath, setToServerValue: "REQUEST_TIME" })),
+      })),
+    }),
+  }).then((r) => r.status);
+
+// What the app does to create a trip: trip + owner membership + code mapping, in one batch.
+const createTrip = (uid, tripId, lookup, owner = uid) =>
+  tripCommit(uid, [
+    [`trips/${tripId}`, { owner: str(owner), ...env }, ["createdAt"]],
+    [`trips/${tripId}/members/${uid}`, { via: str("owner") }, ["joinedAt"]],
+    [`tripCodes/${lookup}`, { tripId: str(tripId), iv: str("aXY="), wrapped: str("d3JhcHBlZA==") }],
+  ]);
+const join = (uid, tripId, via) => tripCommit(uid, [[`trips/${tripId}/members/${uid}`, { via: str(via) }, ["joinedAt"]]]);
+const addItem = (uid, tripId, kind, id, extra = {}) =>
+  tripCommit(uid, [[`trips/${tripId}/${kind}/${id}`, { by: str(uid), ...env, ...extra }, ["createdAt"]]]);
+
+test("trips: owner creates trip + membership + code atomically; nobody else can read it", async () => {
+  const T = "TripAAAAAAAAAAAAAAAA";
+  assert.equal(await createTrip("alice", T, hash("trip-a")), 200);
+  assert.equal(await call("GET", `trips/${T}`, { uid: "alice" }), 200);
+  assert.equal(await call("GET", `trips/${T}`, { uid: "mallory" }), 403);
+  assert.equal(await call("GET", `trips/${T}`), 403);
+  assert.equal(await addItem("mallory", T, "expenses", "x1"), 403, "non-member can't write");
+  assert.equal(await call("GET", `trips/${T}/expenses/x1`, { uid: "mallory" }), 403);
+});
+
+test("trips: can't create a trip for someone else, without membership, or with plaintext fields", async () => {
+  assert.equal(await createTrip("alice", "TripBBBBBBBBBBBBBBBB", hash("trip-b"), "bob"), 403, "owner must be self");
+  assert.equal(
+    await tripCommit("alice", [[`trips/TripCCCCCCCCCCCCCCCC`, { owner: str("alice"), ...env }, ["createdAt"]]]),
+    403,
+    "needs owner membership in the same batch",
+  );
+  assert.equal(
+    await tripCommit("alice", [
+      [`trips/TripDDDDDDDDDDDDDDDD`, { owner: str("alice"), name: str("Goa"), ...env }, ["createdAt"]],
+      [`trips/TripDDDDDDDDDDDDDDDD/members/alice`, { via: str("owner") }, ["joinedAt"]],
+    ]),
+    403,
+    "no plaintext fields beside the ciphertext",
+  );
+});
+
+test("trips: join only with a code that points at this trip; then read and write", async () => {
+  const T = "TripEEEEEEEEEEEEEEEE";
+  const other = "TripFFFFFFFFFFFFFFFF";
+  assert.equal(await createTrip("alice", T, hash("trip-e")), 200);
+  assert.equal(await createTrip("carol", other, hash("trip-f")), 200);
+  assert.equal(await join("bob", T, "owner"), 403, "'owner' only works for the trip's owner");
+  assert.equal(await join("bob", T, hash("nope")), 403, "unknown code");
+  assert.equal(await join("bob", T, hash("trip-f")), 403, "a real code for a different trip");
+  assert.equal(
+    await tripCommit("bob", [[`trips/${T}/members/mallory`, { via: str(hash("trip-e")) }, ["joinedAt"]]]),
+    403,
+    "can't add others",
+  );
+  assert.equal(await join("bob", T, hash("trip-e")), 200);
+  assert.equal(await call("GET", `trips/${T}`, { uid: "bob" }), 200);
+  assert.equal(await addItem("bob", T, "expenses", "e1"), 200);
+  assert.equal(await addItem("bob", T, "links", "l1"), 200);
+  assert.equal(await addItem("bob", T, "expenses", "e2", { amount: { integerValue: "5" } }), 403, "ciphertext only");
+  assert.equal(
+    await tripCommit("bob", [[`trips/${T}/expenses/e3`, { by: str("alice"), ...env }, ["createdAt"]]]),
+    403,
+    "author must be self",
+  );
+});
+
+test("tripCodes: readable by exact id (404 when missing), never listable; only the trip owner may create one", async () => {
+  const T = "TripGGGGGGGGGGGGGGGG";
+  assert.equal(await createTrip("alice", T, hash("trip-g")), 200);
+  assert.equal(await call("GET", `tripCodes/${hash("trip-g")}`, { uid: "bob" }), 200);
+  assert.equal(await call("GET", `tripCodes/${hash("missing")}`, { uid: "bob" }), 404);
+  assert.equal(await call("GET", `tripCodes/${hash("trip-g")}`), 403, "signed out");
+  assert.equal(await call("GET", "tripCodes", { uid: "bob" }), 403, "no listing");
+  const fields = { tripId: str(T), iv: str("aXY="), wrapped: str("d3JhcHBlZA==") };
+  assert.equal(await tripCommit("bob", [[`tripCodes/${hash("bob-code")}`, fields]]), 403, "not bob's trip");
+  assert.equal(
+    await tripCommit("alice", [[`tripCodes/${hash("alice-2")}`, { ...fields, tripId: str("../users/bob") }]]),
+    403,
+    "path-shaped tripId",
+  );
+  assert.equal(await call("GET", "trips", { uid: "alice" }), 403, "trips aren't listable either");
+});
+
+test("trips: members can't escalate (owner frozen) or touch others' membership; owner can remove", async () => {
+  const T = "TripHHHHHHHHHHHHHHHH";
+  assert.equal(await createTrip("alice", T, hash("trip-h")), 200);
+  assert.equal(await join("bob", T, hash("trip-h")), 200);
+  const patch = (uid, path, fields, mask) =>
+    fetch(`${DOCS}/${path}?${mask.map((m) => `updateMask.fieldPaths=${m}`).join("&")}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenFor(uid)}` },
+      body: JSON.stringify({ fields }),
+    }).then((r) => r.status);
+  assert.equal(await patch("bob", `trips/${T}`, { owner: str("bob") }, ["owner"]), 403);
+  assert.equal(await patch("bob", `trips/${T}`, env, ["iv", "c"]), 200, "members may re-encrypt trip details");
+  assert.equal(await call("DELETE", `trips/${T}/members/alice`, { uid: "bob" }), 403);
+  assert.equal(await call("DELETE", `trips/${T}`, { uid: "bob" }), 403);
+  assert.equal(await call("DELETE", `trips/${T}/members/bob`, { uid: "alice" }), 200, "owner removes bob");
+  assert.equal(await call("GET", `trips/${T}`, { uid: "bob" }), 403, "removed member loses access");
+});
+
+test("users/{uid}/trips: own list only", async () => {
+  const f = { joinedAt: { timestampValue: new Date().toISOString() } };
+  assert.equal(await call("POST", "users/alice/trips?documentId=t1", { uid: "alice", fields: f }), 200);
+  assert.equal(await call("GET", "users/alice/trips/t1", { uid: "bob" }), 403);
+});

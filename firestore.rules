@@ -56,6 +56,110 @@ service cloud.firestore {
       }
     }
 
+    // Trips: end-to-end encrypted (src/tripCrypto.ts). Content is AES-GCM ciphertext {iv, c}; the server never
+    // sees the trip code. tripCodes/{lookupId} (lookupId = SHA-256 of the code) maps a code to its trip and holds
+    // the trip key wrapped by a key derived from the code. Reading a trip needs a members/{uid} doc, and the only
+    // ways to create one are: the owner, in the batch that creates the trip; or anyone naming a tripCodes doc
+    // that points at this trip (i.e. who knows the code). Neither trips nor codes can be listed.
+    function tripDoc(tripId) {
+      return /databases/$(database)/documents/trips/$(tripId);
+    }
+
+    function isTripMember(tripId) {
+      return signedIn() && exists(/databases/$(database)/documents/trips/$(tripId)/members/$(request.auth.uid));
+    }
+
+    function sealed(data) {
+      return data.iv is string && data.iv.size() <= 24
+        && data.c is string && data.c.size() <= 100000;
+    }
+
+    // An encrypted item (person, expense, settlement, link): author + server time + ciphertext, nothing else.
+    function validItemCreate(tripId) {
+      return isTripMember(tripId)
+        && request.resource.data.keys().hasOnly(['by', 'createdAt', 'iv', 'c'])
+        && request.resource.data.keys().hasAll(['by', 'createdAt', 'iv', 'c'])
+        && request.resource.data.by == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && sealed(request.resource.data);
+    }
+
+    function validItemUpdate(tripId) {
+      return isTripMember(tripId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['iv', 'c'])
+        && sealed(request.resource.data);
+    }
+
+    match /tripCodes/{lookup} {
+      // Knowing the lookup id means knowing the code; a missing code must read as 404, not 403.
+      allow get: if signedIn();
+      allow create: if signedIn()
+        && lookup.matches('^[0-9a-f]{64}$')
+        && request.resource.data.keys().hasOnly(['tripId', 'iv', 'wrapped'])
+        && request.resource.data.keys().hasAll(['tripId', 'iv', 'wrapped'])
+        && request.resource.data.tripId is string
+        && request.resource.data.tripId.matches('^[A-Za-z0-9]{20}$')
+        && request.resource.data.iv is string && request.resource.data.iv.size() <= 24
+        && request.resource.data.wrapped is string && request.resource.data.wrapped.size() <= 128
+        && getAfter(tripDoc(request.resource.data.tripId)).data.owner == request.auth.uid;
+      allow delete: if signedIn() && get(tripDoc(resource.data.tripId)).data.owner == request.auth.uid;
+    }
+
+    match /trips/{tripId} {
+      allow get: if isTripMember(tripId);
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['owner', 'createdAt', 'iv', 'c'])
+        && request.resource.data.keys().hasAll(['owner', 'createdAt', 'iv', 'c'])
+        && request.resource.data.owner == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && sealed(request.resource.data)
+        && existsAfter(/databases/$(database)/documents/trips/$(tripId)/members/$(request.auth.uid));
+      allow update: if isTripMember(tripId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['iv', 'c'])
+        && sealed(request.resource.data);
+      allow delete: if signedIn() && resource.data.owner == request.auth.uid;
+
+      match /members/{memberId} {
+        allow get, list: if isTripMember(tripId);
+        allow create: if signedIn()
+          && memberId == request.auth.uid
+          && request.resource.data.keys().hasOnly(['via', 'joinedAt'])
+          && request.resource.data.keys().hasAll(['via', 'joinedAt'])
+          && request.resource.data.joinedAt == request.time
+          && request.resource.data.via is string
+          && (
+            (request.resource.data.via == 'owner' && getAfter(tripDoc(tripId)).data.owner == request.auth.uid)
+            || (request.resource.data.via.matches('^[0-9a-f]{64}$')
+              && get(/databases/$(database)/documents/tripCodes/$(request.resource.data.via)).data.tripId == tripId)
+          );
+        // Leave the trip yourself, or the owner removes you / deletes the trip.
+        allow delete: if signedIn()
+          && (memberId == request.auth.uid || get(tripDoc(tripId)).data.owner == request.auth.uid);
+      }
+
+      // Spelled out per collection: a {kind} wildcard would also match `members` and grant writes there.
+      match /people/{itemId} {
+        allow read, delete: if isTripMember(tripId);
+        allow create: if validItemCreate(tripId);
+        allow update: if validItemUpdate(tripId);
+      }
+      match /expenses/{itemId} {
+        allow read, delete: if isTripMember(tripId);
+        allow create: if validItemCreate(tripId);
+        allow update: if validItemUpdate(tripId);
+      }
+      match /settlements/{itemId} {
+        allow read, delete: if isTripMember(tripId);
+        allow create: if validItemCreate(tripId);
+        allow update: if validItemUpdate(tripId);
+      }
+      match /links/{itemId} {
+        allow read, delete: if isTripMember(tripId);
+        allow create: if validItemCreate(tripId);
+        allow update: if validItemUpdate(tripId);
+      }
+    }
+
     match /users/{userId} {
       allow read, write: if ownsUserDoc(userId);
 
@@ -64,6 +168,11 @@ service cloud.firestore {
       }
 
       match /expenses/{expenseId} {
+        allow read, write: if ownsUserDoc(userId);
+      }
+
+      // Which trips this account belongs to (ids only; names live encrypted in the trip).
+      match /trips/{tripId} {
         allow read, write: if ownsUserDoc(userId);
       }
     }
