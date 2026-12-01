@@ -5,6 +5,7 @@ import {
   Camera,
   Check,
   Copy,
+  Download,
   ExternalLink,
   Images,
   KeyRound,
@@ -35,6 +36,9 @@ import { db } from "./firebase";
 import { formatInputDate } from "./lib";
 import { balances, computeShares, formatCurrency, parseMoney, simplify } from "./split";
 import { cachedRates, COMMON_CURRENCIES, convert, fetchRates, RATES_SOURCE, rateOf, type Rates } from "./currency";
+import { NotesBoard, type TripNote } from "./TripNotes";
+import { inCurrency, type Person, type TripExpense, tripExpensesToCsv } from "./tripReport";
+import { SpendingCard, TripSpending } from "./TripSpending";
 import {
   lookupId,
   newTripCode,
@@ -55,20 +59,10 @@ import {
 // ---------- types (everything below lives encrypted inside {iv, c}) ----------
 
 type TripMeta = { name: string; currency: string };
-type Person = { name: string; uid?: string };
-type TripExpense = {
-  title: string;
-  amount: number; // as entered
-  currency: string; // as entered
-  base: string; // trip currency when entered
-  rate: number; // 1 `currency` = rate `base`, frozen at entry
-  paidBy: string; // person id
-  shares: Record<string, number>; // person id -> share in `base`
-  date: string; // YYYY-MM-DD
-};
 type TripSettlement = { from: string; to: string; amount: number; currency: string; date: string };
 type TripLink = { title: string; url: string };
 type Item<T> = T & { id: string; by: string; createdAt: Date };
+type ItemKind = "people" | "expenses" | "settlements" | "links" | "notes";
 
 // ---------- codes kept on this device (the server never sees them) ----------
 
@@ -96,6 +90,15 @@ function rememberCode(tripId: string, code: string | null) {
 }
 
 const inviteLink = (code: string) => `${window.location.origin}/join#${code}`;
+
+function downloadCsv(name: string, csv: string) {
+  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${name.replace(/[^\w.-]+/g, "-")}-${formatInputDate(new Date())}.csv`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0); // revoking synchronously is flaky in Safari
+}
 const toDate = (v: unknown) => (v instanceof Timestamp ? v.toDate() : new Date());
 const errorText = (caught: unknown, fallback: string) => (caught instanceof Error ? caught.message : fallback);
 
@@ -535,6 +538,7 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
   const expenses = useSealed<TripExpense>(key, `trips/${tripId}/expenses`, onError);
   const settlements = useSealed<TripSettlement>(key, `trips/${tripId}/settlements`, onError);
   const links = useSealed<TripLink>(key, `trips/${tripId}/links`, onError);
+  const notes = useSealed<TripNote>(key, `trips/${tripId}/notes`, onError);
 
   async function sync() {
     setSyncing(true);
@@ -554,12 +558,18 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function addItem(kind: "people" | "expenses" | "settlements" | "links", value: unknown) {
+  async function addItem(kind: ItemKind, value: unknown) {
     if (!db || !key) return;
     await addDoc(collection(db, "trips", tripId, kind), { by: user.uid, createdAt: serverTimestamp(), ...(await seal(key, value)) });
   }
 
-  async function removeItem(kind: "people" | "expenses" | "settlements" | "links", id: string) {
+  // Re-encrypts the whole item; rules only let iv/c change, so author and createdAt stay as they were.
+  async function updateItem(kind: ItemKind, id: string, value: unknown) {
+    if (!db || !key) return;
+    await updateDoc(doc(db, "trips", tripId, kind, id), { ...(await seal(key, value)) });
+  }
+
+  async function removeItem(kind: ItemKind, id: string) {
     if (!db) return;
     await deleteDoc(doc(db, "trips", tripId, kind, id));
   }
@@ -600,6 +610,21 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
 
   const me = people.find((p) => p.uid === user.uid);
   const currency = meta?.currency ?? "INR";
+  const exportCsv = () => downloadCsv(`${meta?.name || "trip"}-expenses`, tripExpensesToCsv(expenses, people, currency, rates));
+
+  if (params.get("view") === "spending") {
+    return (
+      <TripSpending
+        tripId={tripId}
+        tripName={meta?.name ?? ""}
+        people={people}
+        expenses={expenses}
+        currency={currency}
+        rates={rates}
+        onExport={exportCsv}
+      />
+    );
+  }
 
   return (
     <main className="shell trip-shell">
@@ -655,6 +680,8 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
 
       <section className="trip-layout">
         <TripSplit
+          tripId={tripId}
+          onExport={exportCsv}
           people={people}
           expenses={expenses}
           settlements={settlements}
@@ -665,6 +692,7 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
           onRemove={removeItem}
         />
         <div className="side-stack">
+          <SpendingCard tripId={tripId} people={people} expenses={expenses} currency={currency} rates={rates} />
           <Converter rates={rates} preferred={currency} syncing={syncing} onSync={sync} />
           <LinksCard links={links} onAdd={(link) => addItem("links", link)} onRemove={(id) => removeItem("links", id)} />
           <PeopleCard people={people} onAdd={(name) => addItem("people", { name } satisfies Person)} />
@@ -672,6 +700,13 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
           <TripDanger user={user} tripId={tripId} code={code} isOwner={owner === user.uid} />
         </div>
       </section>
+
+      <NotesBoard
+        notes={notes}
+        onAdd={(note) => addItem("notes", note)}
+        onSave={(id, note) => updateItem("notes", id, note)}
+        onRemove={(id) => removeItem("notes", id)}
+      />
     </main>
   );
 }
@@ -739,6 +774,8 @@ function CurrencySelect({ value, onChange, rates }: { value: string; onChange: (
 // ---------- left pane: split ----------
 
 function TripSplit({
+  tripId,
+  onExport,
   people,
   expenses,
   settlements,
@@ -748,6 +785,8 @@ function TripSplit({
   onAdd,
   onRemove,
 }: {
+  tripId: string;
+  onExport: () => void;
   people: Item<Person>[];
   expenses: Item<TripExpense>[];
   settlements: Item<TripSettlement>[];
@@ -766,19 +805,13 @@ function TripSplit({
     let missing = 0;
     let sum = 0;
     const converted = expenses.flatMap((e) => {
-      const shares: Record<string, number> = {};
-      for (const [id, v] of Object.entries(e.shares)) {
-        const inPreferred = convert(v, e.base, currency, rates);
-        if (inPreferred === null) {
-          missing++;
-          return [];
-        }
-        shares[id] = inPreferred;
+      const c = inCurrency(e, currency, rates);
+      if (!c) {
+        missing++;
+        return [];
       }
-      // Sum of the converted (rounded) shares, so each expense still nets to exactly zero.
-      const amount = Object.values(shares).reduce((a, b) => a + b, 0);
-      sum += amount;
-      return [{ amount, paidBy: e.paidBy, shares }];
+      sum += c.amount;
+      return [{ amount: c.amount, paidBy: e.paidBy, shares: c.shares }];
     });
     const paid = settlements.flatMap((s) => {
       const amount = convert(s.amount, s.currency, currency, rates);
@@ -800,7 +833,9 @@ function TripSplit({
         <div className="panel-title">
           <ArrowRightLeft size={18} />
           <h2>Balances</h2>
-          <span className="summary-count">{money(total)} total</span>
+          <a className="summary-count link-chip" href={`?t=${tripId}&view=spending`} title="See spending by person and by day">
+            {money(total)} total →
+          </a>
         </div>
         {unconverted > 0 && <p className="hint warn">{unconverted} item(s) can't be converted to {currency} yet. Press Sync rates.</p>}
         {people.length ? (
@@ -859,6 +894,15 @@ function TripSplit({
         <div className="panel-title">
           <Plane size={18} />
           <h2>Trip expenses</h2>
+          <button
+            className="ghost small-button push-right"
+            onClick={onExport}
+            disabled={!expenses.length}
+            title="Download all trip expenses as CSV"
+          >
+            <Download size={15} />
+            CSV
+          </button>
         </div>
         {sorted.length ? (
           <ul className="txn-list">
@@ -1237,7 +1281,7 @@ function TripDanger({ user, tripId, code, isOwner }: { user: User; tripId: strin
     setBusy(true);
     // ponytail: one batch caps at 500 writes; chunk it if a trip ever holds more items than that.
     const batch = writeBatch(db);
-    for (const kind of ["people", "expenses", "settlements", "links", "media", "members"]) {
+    for (const kind of ["people", "expenses", "settlements", "links", "notes", "media", "members"]) {
       (await getDocs(collection(db, "trips", tripId, kind))).docs.forEach((d) => batch.delete(d.ref));
     }
     batch.delete(doc(db, "tripCodes", await lookupId(code)));

@@ -292,6 +292,27 @@ test("trip media: only the creator sets the cover; members read it; size and slo
   assert.equal(await call("DELETE", `trips/${T}/media/banner`, { uid: "alice" }), 200);
 });
 
+test("trip notes: members create and edit (ciphertext only); outsiders can't read or write", async () => {
+  const T = "TripJJJJJJJJJJJJJJJJ";
+  assert.equal(await createTrip("alice", T, hash("trip-j")), 200);
+  assert.equal(await join("bob", T, hash("trip-j")), 200);
+  assert.equal(await addItem("alice", T, "notes", "n1"), 200);
+  assert.equal(await addItem("bob", T, "notes", "n2", { title: str("plaintext") }), 403, "ciphertext only");
+  assert.equal(await addItem("mallory", T, "notes", "n3"), 403);
+  assert.equal(await call("GET", `trips/${T}/notes/n1`, { uid: "bob" }), 200);
+  assert.equal(await call("GET", `trips/${T}/notes/n1`, { uid: "mallory" }), 403);
+  const edit = (uid, fields, mask) =>
+    fetch(`${DOCS}/trips/${T}/notes/n1?${mask.map((m) => `updateMask.fieldPaths=${m}`).join("&")}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenFor(uid)}` },
+      body: JSON.stringify({ fields }),
+    }).then((r) => r.status);
+  assert.equal(await edit("bob", env, ["iv", "c"]), 200, "any member edits any note");
+  assert.equal(await edit("bob", { by: str("bob") }, ["by"]), 403, "author is frozen");
+  assert.equal(await call("DELETE", `trips/${T}/notes/n1`, { uid: "mallory" }), 403);
+  assert.equal(await call("DELETE", `trips/${T}/notes/n1`, { uid: "bob" }), 200);
+});
+
 test("users/{uid}/trips: own list only", async () => {
   const f = { joinedAt: { timestampValue: new Date().toISOString() } };
   assert.equal(await call("POST", "users/alice/trips?documentId=t1", { uid: "alice", fields: f }), 200);
