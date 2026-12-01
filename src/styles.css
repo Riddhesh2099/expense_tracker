@@ -776,10 +776,25 @@ textarea:focus-visible {
   background: var(--grad-trip);
 }
 
-/* Both tiles lift: General is a <div> holding two links, Trips is itself a link. */
-.hub-tile:hover {
-  box-shadow: 0 24px 50px var(--shadow-strong);
-  transform: translateY(-2px);
+/* Both tiles lift: General is a <div> holding two links, Trips is itself a link. Mouse/trackpad only: on
+   touchscreens :hover sticks after a tap, so they get a press-down instead. */
+@media (hover: hover) {
+  .hub-tile:hover {
+    box-shadow: 0 24px 50px var(--shadow-strong);
+    transform: translateY(-2px);
+  }
+}
+
+a.hub-tile:active,
+.hub-link:active {
+  transform: scale(0.98);
+}
+
+.hub-tile,
+.hub-link,
+.trip-card,
+.link-tile a {
+  -webkit-tap-highlight-color: transparent;
 }
 
 .hub-tile-head {
@@ -1605,7 +1620,74 @@ details.settled .link-button {
 
 @media (max-width: 560px) {
   .shell {
+    /* viewport-fit=cover: keep content clear of the notch and the home indicator */
+    padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+      max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  }
+
+  /* Home: both tiles fit on one phone screen. */
+  .hub-intro {
+    font-size: 0.86rem;
+    margin-bottom: 12px;
+  }
+
+  .hub-tiles {
+    gap: 12px;
+  }
+
+  .hub-tile {
+    border-radius: 16px;
+    gap: 10px;
+    min-height: 0;
     padding: 16px;
+  }
+
+  .hub-tile-head {
+    gap: 12px;
+    margin-bottom: 2px;
+  }
+
+  .hub-tile-head h2 {
+    font-size: 1.25rem;
+  }
+
+  .hub-tile-head p {
+    font-size: 0.86rem;
+  }
+
+  .hub-tile-icon {
+    border-radius: 12px;
+    flex: none;
+    height: 40px;
+    width: 40px;
+  }
+
+  .hub-link {
+    padding: 10px 12px;
+  }
+
+  .hub-features {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    list-style: none;
+    padding: 0;
+  }
+
+  .hub-features li {
+    background: rgba(255, 255, 255, 0.18);
+    border-radius: 999px;
+    font-size: 0.76rem;
+    padding: 3px 10px;
+  }
+
+  .hub-scene {
+    height: 26vh;
+  }
+
+  .scene-flight,
+  .scene-plane {
+    display: none;
   }
 
   .summary-grid {
