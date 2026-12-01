@@ -1251,6 +1251,59 @@ details.settled .link-button {
   }
 }
 
+.info-tip {
+  display: inline-flex;
+  position: relative;
+}
+
+.info-tip-button {
+  background: var(--line);
+  border-radius: 50%;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 800;
+  height: 22px;
+  min-height: 22px;
+  padding: 0;
+  width: 22px;
+}
+
+.info-tip-button:hover,
+.info-tip.open .info-tip-button {
+  background: var(--accent);
+  color: var(--on-primary);
+}
+
+.info-tip-text {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 12px 30px var(--shadow-strong);
+  color: var(--text);
+  font-size: 0.82rem;
+  font-weight: 400;
+  left: 50%;
+  line-height: 1.45;
+  padding: 10px 12px;
+  position: absolute;
+  top: calc(100% + 8px);
+  transform: translateX(-50%);
+  visibility: hidden;
+  width: min(280px, 80vw);
+  z-index: 5;
+}
+
+.info-tip.open .info-tip-text,
+.info-tip-button:focus-visible + .info-tip-text {
+  visibility: visible;
+}
+
+@media (hover: hover) {
+  .info-tip:hover .info-tip-text {
+    visibility: visible;
+  }
+}
+
 .linktree {
   display: grid;
   gap: 8px;
