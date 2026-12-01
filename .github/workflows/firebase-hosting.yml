@@ -1,15 +1,16 @@
 name: Deploy Firebase Hosting
 
 on:
+  # Every branch: lint, tests, rules tests and build run on each push, PR or not. Only main deploys
+  # (see the deploy step's `if`), and only after all of those pass in this same job.
   push:
-    branches:
-      - main
   pull_request:
   workflow_dispatch:
 
-# Never run two production deploys at once; queue instead of cancelling.
+# Never run two production deploys at once; queue instead of cancelling. Branch/PR checks get their own
+# group so they never queue behind a deploy.
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.ref) || 'deploy' }}
+  group: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && 'deploy' || format('checks-{0}-{1}', github.event_name, github.ref) }}
   cancel-in-progress: false
 
 # Keyless auth: GitHub's OIDC token is exchanged for short-lived Google credentials via
@@ -65,6 +66,8 @@ jobs:
         run: npm run build
 
       - name: Authenticate to Google Cloud
+        # Only where something uses it (PR dry-run, main deploy); plain branch pushes stop after the build.
+        if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
         uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: projects/767682202840/locations/global/workloadIdentityPools/github/providers/expense-tracker
