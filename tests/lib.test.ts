@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { budgetStatus, expensesToCsv, monthlyTotals } from "../src/lib.ts";
+import { budgetStatus, dayLabel, expensesToCsv, formatCompactMoney, formatMoney, groupByDay, monthlyTotals } from "../src/lib.ts";
 import type { Category, Expense } from "../src/types.ts";
 
 const expense = (over: Partial<Expense>): Expense => ({
@@ -30,6 +30,42 @@ test("monthlyTotals sorts chronologically across years and keeps the last N", ()
     2,
   );
   assert.deepEqual(rows.map((r) => r.amount), [20, 15]);
+});
+
+test("monthlyTotals fills months with no spend as zero", () => {
+  const rows = monthlyTotals([
+    expense({ expenseDate: new Date(2026, 7, 5), amount: 10 }),
+    expense({ expenseDate: new Date(2026, 9, 5), amount: 30 }),
+  ]);
+  assert.deepEqual(rows.map((r) => r.amount), [10, 0, 30]);
+  assert.deepEqual(monthlyTotals([]), []);
+});
+
+test("formatMoney drops paise only for whole rupees", () => {
+  assert.equal(formatMoney(1250), "₹1,250");
+  assert.equal(formatMoney(12.5), "₹12.50");
+  assert.equal(formatMoney(150000), "₹1,50,000");
+});
+
+test("formatCompactMoney uses k, lakh and crore", () => {
+  assert.deepEqual([950, 1500, 12000, 150000, 25000000].map(formatCompactMoney), ["₹950", "₹1.5k", "₹12k", "₹1.5L", "₹2.5Cr"]);
+});
+
+test("dayLabel says Today/Yesterday, else a short date with the year only when it differs", () => {
+  const now = new Date(2026, 10, 28, 9);
+  assert.equal(dayLabel(new Date(2026, 10, 28, 12), now), "Today");
+  assert.equal(dayLabel(new Date(2026, 10, 27, 12), now), "Yesterday");
+  assert.match(dayLabel(new Date(2026, 10, 20, 12), now), /20 Nov/);
+  assert.match(dayLabel(new Date(2025, 10, 20, 12), now), /2025/);
+});
+
+test("groupByDay groups consecutive same-day expenses and totals them", () => {
+  const groups = groupByDay([
+    expense({ id: "a", amount: 100, expenseDate: new Date(2026, 9, 10, 12) }),
+    expense({ id: "b", amount: 50, expenseDate: new Date(2026, 9, 10, 12) }),
+    expense({ id: "c", amount: 7, expenseDate: new Date(2026, 9, 9, 12) }),
+  ]);
+  assert.deepEqual(groups.map((g) => [g.key, g.total, g.items.length]), [["2026-10-10", 150, 2], ["2026-10-09", 7, 1]]);
 });
 
 test("budgetStatus counts only this month and only budgeted categories", () => {

@@ -134,6 +134,10 @@ export async function getDocs(target: Query | CollectionRef) {
   return runQuery(target);
 }
 
+export async function getDoc(ref: DocRef) {
+  return docSnapshot(ref);
+}
+
 // ---------- writes ----------
 
 type Op = { type: "set" | "update" | "delete"; ref: DocRef; data?: Data };

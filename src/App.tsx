@@ -1,4 +1,4 @@
-import { FormEvent, type ReactNode, useEffect, useMemo, useState } from "react";
+import { type CSSProperties, FormEvent, type ReactNode, useEffect, useMemo, useState } from "react";
 import {
   addDoc,
   collection,
@@ -18,6 +18,7 @@ import {
   GoogleAuthProvider,
   getRedirectResult,
   onAuthStateChanged,
+  signInAnonymously,
   signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
@@ -33,7 +34,10 @@ import {
   Download,
   Eye,
   Filter,
+  KeyRound,
   LogOut,
+  Plane,
+  Wallet,
   Moon,
   Pencil,
   Plus,
@@ -43,25 +47,23 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  Legend,
-  Line,
-  LineChart,
-  Pie,
-  PieChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
+import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { auth, db, hasFirebaseConfig, missingFirebaseConfig } from "./firebase";
-import { budgetStatus, expensesToCsv, formatInputDate, formatMoney, isSameMonth, monthlyTotals } from "./lib";
+import {
+  budgetStatus,
+  dayLabel,
+  expensesToCsv,
+  formatCompactMoney,
+  formatInputDate,
+  formatMoney,
+  groupByDay,
+  isSameMonth,
+  monthlyTotals,
+} from "./lib";
 import { SplitApp } from "./SplitPage";
 import { enterGuestPreview, exitGuestPreview, isGuest } from "./store";
+import { TripsApp } from "./TripPage";
+import { normalizeCode, pendingTripCode, setPendingTripCode } from "./tripCrypto";
 import type { Category, DateRange, Expense, SortKey } from "./types";
 
 const defaultCategories = [
@@ -74,6 +76,18 @@ const defaultCategories = [
   ["Entertainment", "#ec4899"],
   ["Other", "#64748b"],
 ] as const;
+
+// SVG attributes can't read CSS variables, so charts use mid-tones that read on both themes.
+const CHART_ACCENT = "#3b82f6";
+const CHART_MUTED = "#94a3b8";
+const CHART_TICK = { fill: CHART_MUTED, fontSize: 12 };
+const TOOLTIP_STYLE = {
+  background: "var(--surface)",
+  border: "1px solid var(--border)",
+  borderRadius: 8,
+  color: "var(--text)",
+  fontSize: 13,
+};
 
 function toDate(value: unknown) {
   if (value instanceof Timestamp) return value.toDate();
@@ -113,8 +127,11 @@ export function App() {
     });
   }, []);
 
+  // Trip-code guests (anonymous sign-in) only use trips: don't seed personal categories for them.
+  const tripOnly = Boolean(user?.isAnonymous) && !isGuest;
+
   useEffect(() => {
-    if (!db || !user) return;
+    if (!db || !user || tripOnly) return;
     const firestore = db;
 
     const categoryQuery = query(collection(firestore, "users", user.uid, "categories"), orderBy("name"));
@@ -173,7 +190,7 @@ export function App() {
       unsubscribeCategories();
       unsubscribeExpenses();
     };
-  }, [user]);
+  }, [user, tripOnly]);
 
   const categoryById = useMemo(
     () => new Map(categories.map((category) => [category.id, category])),
@@ -214,10 +231,14 @@ export function App() {
   }, [categoryById, categoryFilter, dateRange, expenses, search, sortKey]);
 
   const total = filteredExpenses.reduce((sum, expense) => sum + expense.amount, 0);
-  const monthTotal = expenses
-    .filter((expense) => isSameMonth(expense.expenseDate, new Date()))
-    .reduce((sum, expense) => sum + expense.amount, 0);
+  const now = new Date();
+  const sumIn = (month: Date) =>
+    expenses.filter((expense) => isSameMonth(expense.expenseDate, month)).reduce((sum, expense) => sum + expense.amount, 0);
+  const monthTotal = sumIn(now);
+  const lastMonthTotal = sumIn(new Date(now.getFullYear(), now.getMonth() - 1, 1));
   const budgets = budgetStatus(categories, expenses);
+  const rangeLabel = { month: "This month", year: "This year", all: "All time" }[dateRange];
+  const shownLabel = categoryFilter === "all" ? rangeLabel : `${rangeLabel} · ${categoryById.get(categoryFilter)?.name}`;
 
   const categoryChart = categories
     .map((category) => ({
@@ -227,9 +248,11 @@ export function App() {
         .reduce((sum, expense) => sum + expense.amount, 0),
       color: category.color,
     }))
-    .filter((item) => item.value > 0);
+    .filter((item) => item.value > 0)
+    .sort((a, b) => b.value - a.value);
 
   const monthlyChart = useMemo(() => monthlyTotals(expenses), [expenses]);
+  const currentMonthLabel = now.toLocaleDateString("en-IN", { month: "short", year: "2-digit" });
 
   if (!hasFirebaseConfig) {
     return <ConfigMissing missing={missingFirebaseConfig} />;
@@ -247,6 +270,13 @@ export function App() {
   const path = window.location.pathname.replace(/\/+$/, "") || "/";
   if (path === "/cli-login") {
     return <CliLogin user={user} />;
+  }
+  if (path === "/trip" || path === "/trips" || path === "/join" || (path === "/" && pendingTripCode())) {
+    return <TripsApp user={user} />;
+  }
+  if (tripOnly) {
+    // A trip-code guest has no personal space; everything else leads back to their trips.
+    return <TripsApp user={user} />;
   }
   if (path === "/split") {
     return <SplitApp user={user} categories={categories} />;
@@ -268,9 +298,19 @@ export function App() {
       </header>
 
       <section className="summary-grid">
-        <Metric label="Filtered spend" value={formatMoney(total)} icon={<Filter size={20} />} />
-        <Metric label="This month" value={formatMoney(monthTotal)} icon={<Calendar size={20} />} />
-        <Metric label="Entries" value={String(filteredExpenses.length)} icon={<CircleDollarSign size={20} />} />
+        <Metric
+          label="This month"
+          value={formatMoney(monthTotal)}
+          hint={lastMonthTotal ? `${formatMoney(lastMonthTotal)} last month` : "Nothing last month"}
+          icon={<Calendar size={18} />}
+        />
+        <Metric label="Total shown" value={formatMoney(total)} hint={shownLabel} icon={<Filter size={18} />} />
+        <Metric
+          label="Entries"
+          value={String(filteredExpenses.length)}
+          hint={filteredExpenses.length ? `avg ${formatMoney(Math.round(total / filteredExpenses.length))}` : shownLabel}
+          icon={<CircleDollarSign size={18} />}
+        />
       </section>
 
       <section className="workspace">
@@ -281,30 +321,47 @@ export function App() {
           editing={editing}
           onDone={() => setEditing(null)}
         />
-        <CategoryManager userId={user.uid} categories={categories} expenses={expenses} />
-      </section>
-
-      {budgets.length > 0 && (
-        <section className="panel budget-panel">
-          <div className="panel-title">
-            <Target size={20} />
-            <h2>Budgets this month</h2>
-          </div>
-          {budgets.map(({ category, spent, budget, ratio }) => (
-            <div className="budget-row" key={category.id}>
-              <span>{category.name}</span>
-              <div className="budget-bar">
-                <span
-                  style={{ width: `${Math.min(ratio, 1) * 100}%`, backgroundColor: ratio > 1 ? "#dc2626" : category.color }}
-                />
-              </div>
-              <span className={ratio > 1 ? "over" : ""}>
-                {formatMoney(spent)} / {formatMoney(budget)}
-              </span>
+        <div className="side-stack">
+          <section className="panel budget-panel">
+            <div className="panel-title">
+              <Target size={18} />
+              <h2>Budgets this month</h2>
             </div>
-          ))}
-        </section>
-      )}
+            {budgets.length ? (
+              budgets.map(({ category, spent, budget, ratio }) => (
+                <div className="budget-row" key={category.id}>
+                  <span className="budget-name">
+                    <span className="dot" style={{ backgroundColor: category.color }} />
+                    {category.name}
+                  </span>
+                  <span className="budget-figures">
+                    {formatMoney(spent)} <span>of {formatMoney(budget)}</span>
+                  </span>
+                  <div
+                    className="budget-bar"
+                    role="progressbar"
+                    aria-label={`${category.name} budget used`}
+                    aria-valuenow={Math.round(ratio * 100)}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                  >
+                    <span
+                      style={{ width: `${Math.min(ratio, 1) * 100}%`, backgroundColor: ratio > 1 ? "var(--danger)" : category.color }}
+                    />
+                  </div>
+                  <span className={`budget-left ${ratio > 1 ? "over" : ""}`}>
+                    {Math.round(ratio * 100)}% ·{" "}
+                    {ratio > 1 ? `${formatMoney(spent - budget)} over` : `${formatMoney(budget - spent)} left`}
+                  </span>
+                </div>
+              ))
+            ) : (
+              <p className="hint">No budgets yet. Set a monthly amount per category under Categories &amp; budgets.</p>
+            )}
+          </section>
+          <CategoryManager userId={user.uid} categories={categories} expenses={expenses} />
+        </div>
+      </section>
 
       <section className="toolbar">
         <label className="search-field">
@@ -343,57 +400,74 @@ export function App() {
       </section>
 
       <section className="charts">
-        <ChartPanel title="Monthly trend">
+        <ChartPanel title="Monthly spend" note="All categories">
           {monthlyChart.length ? (
-            <ResponsiveContainer width="100%" height={260}>
-              <LineChart data={monthlyChart}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#94a3b8" strokeOpacity={0.3} />
-                <XAxis dataKey="month" />
-                <YAxis />
-                <Tooltip formatter={(value) => formatMoney(Number(value))} />
-                <Line type="monotone" dataKey="amount" stroke="#2563eb" strokeWidth={3} dot={false} />
-              </LineChart>
-            </ResponsiveContainer>
-          ) : (
-            <EmptyState text="Add an expense to see your monthly trend." />
-          )}
-        </ChartPanel>
-
-        <ChartPanel title="By category">
-          {categoryChart.length ? (
-            <ResponsiveContainer width="100%" height={260}>
-              <PieChart>
-                <Pie data={categoryChart} dataKey="value" nameKey="name" innerRadius={64} outerRadius={96}>
-                  {categoryChart.map((entry) => (
-                    <Cell key={entry.name} fill={entry.color} />
-                  ))}
-                </Pie>
-                <Tooltip formatter={(value) => formatMoney(Number(value))} />
-                <Legend />
-              </PieChart>
-            </ResponsiveContainer>
-          ) : (
-            <EmptyState text="Add an expense to see category charts." />
-          )}
-        </ChartPanel>
-
-        <ChartPanel title="Category bars">
-          {categoryChart.length ? (
-            <ResponsiveContainer width="100%" height={260}>
-              <BarChart data={categoryChart}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#94a3b8" strokeOpacity={0.3} />
-                <XAxis dataKey="name" />
-                <YAxis />
-                <Tooltip formatter={(value) => formatMoney(Number(value))} />
-                <Bar dataKey="value" radius={[6, 6, 0, 0]}>
-                  {categoryChart.map((entry) => (
-                    <Cell key={entry.name} fill={entry.color} />
+            <ResponsiveContainer width="100%" height={240}>
+              <BarChart data={monthlyChart} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
+                <CartesianGrid vertical={false} stroke={CHART_MUTED} strokeOpacity={0.2} />
+                <XAxis dataKey="month" tick={CHART_TICK} tickLine={false} axisLine={false} interval="preserveStartEnd" />
+                <YAxis tickFormatter={formatCompactMoney} tick={CHART_TICK} tickLine={false} axisLine={false} width={52} />
+                <Tooltip
+                  cursor={{ fill: CHART_MUTED, fillOpacity: 0.12 }}
+                  contentStyle={TOOLTIP_STYLE}
+                  formatter={(value) => [formatMoney(Number(value)), "Spent"]}
+                />
+                <Bar dataKey="amount" radius={[6, 6, 0, 0]} maxBarSize={36}>
+                  {monthlyChart.map((entry) => (
+                    <Cell
+                      key={entry.month}
+                      fill={CHART_ACCENT}
+                      fillOpacity={entry.month === currentMonthLabel ? 1 : 0.6}
+                    />
                   ))}
                 </Bar>
               </BarChart>
             </ResponsiveContainer>
           ) : (
-            <EmptyState text="Add an expense to see category totals." />
+            <EmptyState text="Add an expense to see your monthly spend." />
+          )}
+        </ChartPanel>
+
+        <ChartPanel title="Where it went" note={shownLabel}>
+          {categoryChart.length ? (
+            <div className="donut-layout">
+              <div className="donut">
+                <ResponsiveContainer width="100%" height={180}>
+                  <PieChart>
+                    <Pie
+                      data={categoryChart}
+                      dataKey="value"
+                      nameKey="name"
+                      innerRadius={58}
+                      outerRadius={84}
+                      paddingAngle={categoryChart.length > 1 ? 2 : 0}
+                      stroke="none"
+                    >
+                      {categoryChart.map((entry) => (
+                        <Cell key={entry.name} fill={entry.color} />
+                      ))}
+                    </Pie>
+                    <Tooltip contentStyle={TOOLTIP_STYLE} formatter={(value) => formatMoney(Number(value))} />
+                  </PieChart>
+                </ResponsiveContainer>
+                <div className="donut-center">
+                  <span>Total</span>
+                  <strong>{formatCompactMoney(total)}</strong>
+                </div>
+              </div>
+              <ul className="legend-list">
+                {categoryChart.map((entry) => (
+                  <li key={entry.name}>
+                    <span className="dot" style={{ backgroundColor: entry.color }} />
+                    <span className="legend-name">{entry.name}</span>
+                    <span className="legend-pct">{Math.round((entry.value / total) * 100)}%</span>
+                    <strong>{formatMoney(entry.value)}</strong>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            <EmptyState text="No spend in this view yet." />
           )}
         </ChartPanel>
       </section>
@@ -401,6 +475,7 @@ export function App() {
       <ExpenseList
         expenses={filteredExpenses}
         categories={categoryById}
+        grouped={sortKey.startsWith("date")}
         userId={user.uid}
         onEdit={(expense) => {
           setEditing(expense);
@@ -484,7 +559,7 @@ function AuthScreen() {
       <form className="auth-panel" onSubmit={submit}>
         <BarChart3 size={32} />
         <h1>Ridventure</h1>
-        <p>Your travel toolkit: expenses today, splitting and flights next. Sign in from any phone or browser.</p>
+        <p>Your travel toolkit: everyday expenses, shared splits and encrypted trip spaces. Sign in from any phone or browser.</p>
         <input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="Email" required />
         <input
           type="password"
@@ -504,6 +579,7 @@ function AuthScreen() {
         <button className="link-button" type="button" onClick={() => setMode(mode === "login" ? "signup" : "login")}>
           {mode === "login" ? "Create a new account" : "Use an existing account"}
         </button>
+        <TripCodeEntry />
       </form>
       <button
         className="icon-only ghost guest-fab"
@@ -515,6 +591,59 @@ function AuthScreen() {
         <Eye size={20} />
       </button>
     </main>
+  );
+}
+
+/**
+ * "Part of a group?" on the sign-in page. The code is kept for this tab only and the person is signed in
+ * anonymously (no account), then the Trips page joins with it. If anonymous sign-in isn't enabled in Firebase,
+ * they sign in normally and the same pending code joins right after.
+ */
+function TripCodeEntry() {
+  const fromLink = window.location.pathname === "/join" ? (normalizeCode(window.location.hash) ?? "") : "";
+  const [code, setCode] = useState(fromLink);
+  const [message, setMessage] = useState(fromLink ? "You were invited to a trip. Join with no account, or sign in above." : "");
+  const [busy, setBusy] = useState(false);
+
+  async function join() {
+    const normalized = normalizeCode(code);
+    if (!normalized) return setMessage("That doesn't look like a trip code. It's 36 characters, like 0f8fad5b-d9cb-….");
+    setPendingTripCode(normalized);
+    if (isGuest) return window.location.assign("/trips");
+    if (!auth) return;
+    setBusy(true);
+    try {
+      await signInAnonymously(auth);
+    } catch (caught) {
+      setBusy(false);
+      const disabled = caught instanceof Error && "code" in caught && String(caught.code).includes("operation-not-allowed");
+      setMessage(
+        disabled
+          ? "Joining without an account isn't switched on yet. Sign in above and you'll join this trip right after."
+          : authErrorMessage(caught, "Couldn't join the trip."),
+      );
+    }
+  }
+
+  return (
+    <div className="trip-entry">
+      <div className="divider">part of a group?</div>
+      <div className="trip-entry-row">
+        <input
+          value={code}
+          onChange={(event) => setCode(event.target.value)}
+          placeholder="Enter trip code"
+          autoComplete="off"
+          spellCheck={false}
+          aria-label="Trip code"
+        />
+        <button type="button" className="accent-button" onClick={join} disabled={busy || !code.trim()}>
+          <KeyRound size={16} />
+          Join
+        </button>
+      </div>
+      {message && <p className="hint small">{message}</p>}
+    </div>
   );
 }
 
@@ -733,11 +862,13 @@ function CategoryManager({
   }
 
   return (
-    <section className="panel">
-      <div className="panel-title">
-        <ArrowDownAZ size={20} />
-        <h2>Categories</h2>
-      </div>
+    // Collapsed by default: categories are set up once, then mostly left alone.
+    <details className="panel category-panel">
+      <summary className="panel-title">
+        <ArrowDownAZ size={18} />
+        <h2>Categories &amp; budgets</h2>
+        <span className="summary-count">{categories.length}</span>
+      </summary>
       <form className="category-form" onSubmit={submit}>
         <input value={name} onChange={(event) => setName(event.target.value)} placeholder="New category" required />
         <input className="color-input" type="color" value={color} onChange={(event) => setColor(event.target.value)} aria-label="Category color" />
@@ -767,18 +898,21 @@ function CategoryManager({
           </div>
         ))}
       </div>
-    </section>
+    </details>
   );
 }
 
 function ExpenseList({
   expenses,
   categories,
+  grouped,
   userId,
   onEdit,
 }: {
   expenses: Expense[];
   categories: Map<string, Category>;
+  /** Day headers only make sense when the list is in date order. */
+  grouped: boolean;
   userId: string;
   onEdit: (expense: Expense) => void;
 }) {
@@ -788,48 +922,55 @@ function ExpenseList({
     await deleteDoc(doc(db, "users", userId, "expenses", expense.id));
   }
 
-  async function changeCategory(expenseId: string, categoryId: string) {
-    if (!db) return;
-    await updateDoc(doc(db, "users", userId, "expenses", expenseId), { categoryId });
+  const groups = grouped
+    ? groupByDay(expenses)
+    : [{ key: "all", date: null, total: 0, items: expenses }];
+
+  function row(expense: Expense) {
+    const category = categories.get(expense.categoryId);
+    const meta = [category?.name ?? "Uncategorized", expense.merchant, expense.paymentMethod];
+    if (!grouped) meta.push(dayLabel(expense.expenseDate));
+    return (
+      <li className="txn-row" key={expense.id}>
+        <span className="cat-badge" style={{ "--cat": category?.color ?? CHART_MUTED } as CSSProperties} aria-hidden="true">
+          {(category?.name ?? "?").charAt(0)}
+        </span>
+        <div className="expense-main">
+          <strong>{expense.title}</strong>
+          <span>{meta.filter(Boolean).join(" · ")}</span>
+          {expense.notes && <span className="expense-notes">{expense.notes}</span>}
+        </div>
+        <strong className="expense-amount">{formatMoney(expense.amount)}</strong>
+        <div className="row-actions">
+          <button className="icon-only ghost" onClick={() => onEdit(expense)} aria-label={`Edit ${expense.title}`}>
+            <Pencil size={16} />
+          </button>
+          <button className="icon-only ghost danger" onClick={() => removeExpense(expense)} aria-label={`Delete ${expense.title}`}>
+            <Trash2 size={16} />
+          </button>
+        </div>
+      </li>
+    );
   }
 
   return (
     <section className="panel table-panel">
       <div className="panel-title">
-        <CircleDollarSign size={20} />
-        <h2>Expense list</h2>
+        <CircleDollarSign size={18} />
+        <h2>Expenses</h2>
       </div>
       {expenses.length ? (
-        <div className="expense-list">
-          {expenses.map((expense) => {
-            const category = categories.get(expense.categoryId);
-            return (
-              <article className="expense-row" key={expense.id}>
-                <div>
-                  <strong>{expense.title}</strong>
-                  <span>{expense.merchant || "No merchant"} · {expense.expenseDate.toLocaleDateString()}</span>
-                </div>
-                <select value={expense.categoryId} onChange={(event) => changeCategory(expense.id, event.target.value)}>
-                  {[...categories.values()].map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name}
-                    </option>
-                  ))}
-                </select>
-                <span className="category-pill" style={{ borderColor: category?.color }}>
-                  {category?.name ?? "Uncategorized"}
-                </span>
-                <strong>{formatMoney(expense.amount)}</strong>
-                <button className="icon-only ghost" onClick={() => onEdit(expense)} aria-label={`Edit ${expense.title}`}>
-                  <Pencil size={18} />
-                </button>
-                <button className="icon-only" onClick={() => removeExpense(expense)} aria-label={`Delete ${expense.title}`}>
-                  <Trash2 size={18} />
-                </button>
-              </article>
-            );
-          })}
-        </div>
+        groups.map((group) => (
+          <section className="day-group" key={group.key}>
+            {group.date && (
+              <h3 className="day-header">
+                <span>{dayLabel(group.date)}</span>
+                <span>{formatMoney(group.total)}</span>
+              </h3>
+            )}
+            <ul className="txn-list">{group.items.map(row)}</ul>
+          </section>
+        ))
       ) : (
         <EmptyState text="No expenses match these filters." />
       )}
@@ -837,20 +978,26 @@ function ExpenseList({
   );
 }
 
-function Metric({ label, value, icon }: { label: string; value: string; icon: ReactNode }) {
+function Metric({ label, value, hint, icon }: { label: string; value: string; hint: string; icon: ReactNode }) {
   return (
     <section className="metric">
-      {icon}
-      <span>{label}</span>
+      <span className="metric-label">
+        {icon}
+        {label}
+      </span>
       <strong>{value}</strong>
+      <span className="metric-hint">{hint}</span>
     </section>
   );
 }
 
-function ChartPanel({ title, children }: { title: string; children: ReactNode }) {
+function ChartPanel({ title, note, children }: { title: string; note: string; children: ReactNode }) {
   return (
     <section className="panel chart-panel">
-      <h2>{title}</h2>
+      <div className="chart-head">
+        <h2>{title}</h2>
+        <span>{note}</span>
+      </div>
       {children}
     </section>
   );
@@ -905,19 +1052,40 @@ function TopbarActions() {
   );
 }
 
-const HUB_APPS = [
-  { href: "/expenses", title: "Expenses", blurb: "Log spends in ₹, budgets per category, charts, CSV export.", ready: true },
-  { href: "/split", title: "Split", blurb: "Splitwise-style shared trip costs and settle-ups.", ready: true },
-  { href: null, title: "Flights", blurb: "Search flights and compare prices across sellers.", ready: false },
-];
+/** Decorative travel scene behind the hub: sun, three mountain ranges, a dashed flight path. Colors are theme vars. */
+function HubScene() {
+  return (
+    <svg className="hub-scene" viewBox="0 0 1440 420" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+      <defs>
+        <linearGradient id="hub-sun" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#fb923c" />
+          <stop offset="100%" stopColor="#ec4899" />
+        </linearGradient>
+      </defs>
+      <circle className="scene-sun" cx="1120" cy="200" r="78" fill="url(#hub-sun)" />
+      <path className="scene-flight" d="M140 190 Q 640 20 1270 120" />
+      <path className="scene-plane" d="M1270 120 l-22 -4 l6 6 l-10 10 l6 2 l12 -8 l8 6 z" />
+      <path
+        className="scene-far"
+        d="M0 300 L120 228 L240 282 L380 186 L520 268 L660 206 L800 280 L960 196 L1100 268 L1240 216 L1440 282 V420 H0 Z"
+      />
+      <path
+        className="scene-mid"
+        d="M0 336 L160 262 L300 322 L460 250 L620 332 L780 270 L940 340 L1100 280 L1260 332 L1440 290 V420 H0 Z"
+      />
+      <path className="scene-near" d="M0 372 C 240 326, 480 400, 720 356 S 1200 334, 1440 376 V420 H0 Z" />
+    </svg>
+  );
+}
 
 function Hub({ user, monthTotal }: { user: User; monthTotal: number }) {
   return (
-    <main className="shell">
+    <main className="shell hub-shell">
+      <HubScene />
       <header className="topbar">
         <div>
           <p className="eyebrow">Ridventure</p>
-          <h1>Travel</h1>
+          <h1 className="brand-title">Travel</h1>
         </div>
         <TopbarActions />
       </header>
@@ -930,22 +1098,44 @@ function Hub({ user, monthTotal }: { user: User; monthTotal: number }) {
           </>
         )}
       </p>
-      <section className="hub-grid">
-        {HUB_APPS.map((app) =>
-          app.ready && app.href ? (
-            <a className="panel hub-card" href={app.href} key={app.title}>
-              <h2>{app.title}</h2>
-              <p>{app.blurb}</p>
-              {app.title === "Expenses" && <strong>{formatMoney(monthTotal)} this month</strong>}
-            </a>
-          ) : (
-            <div className="panel hub-card disabled" key={app.title}>
-              <h2>{app.title}</h2>
-              <p>{app.blurb}</p>
-              <span className="soon">Coming soon</span>
+      <section className="hub-tiles">
+        <div className="hub-tile general">
+          <div className="hub-tile-head">
+            <span className="hub-tile-icon">
+              <Wallet size={22} />
+            </span>
+            <div>
+              <h2>General</h2>
+              <p>Everyday spending and shared costs.</p>
             </div>
-          ),
-        )}
+          </div>
+          <a className="hub-link" href="/expenses">
+            <strong>Expenses</strong>
+            <span>{formatMoney(monthTotal)} this month · budgets, charts, CSV</span>
+          </a>
+          <a className="hub-link" href="/split">
+            <strong>Split</strong>
+            <span>Splitwise-style groups and settle-ups</span>
+          </a>
+        </div>
+        <a className="hub-tile trip" href="/trips">
+          <div className="hub-tile-head">
+            <span className="hub-tile-icon">
+              <Plane size={22} />
+            </span>
+            <div>
+              <h2>Trips</h2>
+              <p>One shared space per trip, opened with a code.</p>
+            </div>
+          </div>
+          <ul className="hub-features">
+            <li>Split costs in any currency, settle in yours</li>
+            <li>Live currency converter</li>
+            <li>Photo albums and links in one place</li>
+            <li>End-to-end encrypted</li>
+          </ul>
+          <span className="hub-cta">Open trips →</span>
+        </a>
       </section>
     </main>
   );

@@ -23,6 +23,15 @@ test("add + query: orderBy desc, timestamps persist as Timestamps, auto ids", as
   assert.ok(snap.docs[1].data().createdAt instanceof Timestamp, "serverTimestamp resolved and revived from JSON");
 });
 
+test("getDoc: exists() and data() for present and missing docs", async () => {
+  s.clearGuestData();
+  await s.setDoc(s.doc(null, "tripCodes", "abc"), { tripId: "t1" });
+  const hit = await s.getDoc(s.doc(null, "tripCodes", "abc"));
+  assert.equal(hit.exists(), true);
+  assert.equal(hit.data()?.tripId, "t1");
+  assert.equal((await s.getDoc(s.doc(null, "tripCodes", "nope"))).exists(), false);
+});
+
 test("nested collections, where array-contains, arrayUnion/arrayRemove", async () => {
   s.clearGuestData();
   const g = await s.addDoc(s.collection(null, "groups"), { name: "Goa", memberUids: ["guest"], members: [{ id: "a" }] });

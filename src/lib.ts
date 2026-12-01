@@ -4,9 +4,55 @@ const currencyFormatter = new Intl.NumberFormat("en-IN", {
   style: "currency",
   currency: "INR",
 });
+const wholeCurrencyFormatter = new Intl.NumberFormat("en-IN", {
+  style: "currency",
+  currency: "INR",
+  maximumFractionDigits: 0,
+});
 
+/** ₹1,250 for whole rupees, ₹12.50 when there are paise. */
 export function formatMoney(amount: number) {
-  return currencyFormatter.format(amount);
+  return (Number.isInteger(amount) ? wholeCurrencyFormatter : currencyFormatter).format(amount);
+}
+
+/** Short axis labels: ₹950, ₹12k, ₹1.2L (lakh), ₹3.4Cr. */
+export function formatCompactMoney(amount: number) {
+  const abs = Math.abs(amount);
+  const short = (value: number, unit: string) => `₹${Number(value.toFixed(value < 10 ? 1 : 0))}${unit}`;
+  if (abs >= 1e7) return short(amount / 1e7, "Cr");
+  if (abs >= 1e5) return short(amount / 1e5, "L");
+  if (abs >= 1e3) return short(amount / 1e3, "k");
+  return `₹${Math.round(amount)}`;
+}
+
+/** "Today", "Yesterday", else "Sat, 28 Nov" (year added when it isn't this year). */
+export function dayLabel(date: Date, now = new Date()) {
+  const start = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((start(now) - start(date)) / 86_400_000);
+  if (days === 0) return "Today";
+  if (days === 1) return "Yesterday";
+  return date.toLocaleDateString("en-IN", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+  });
+}
+
+/** Consecutive expenses on the same calendar day, in the order given, with each day's total. */
+export function groupByDay(expenses: Expense[]) {
+  const groups: { key: string; date: Date; total: number; items: Expense[] }[] = [];
+  for (const expense of expenses) {
+    const key = formatInputDate(expense.expenseDate);
+    const last = groups[groups.length - 1];
+    if (last?.key === key) {
+      last.items.push(expense);
+      last.total += expense.amount;
+    } else {
+      groups.push({ key, date: expense.expenseDate, total: expense.amount, items: [expense] });
+    }
+  }
+  return groups;
 }
 
 export function formatInputDate(date: Date) {
@@ -19,23 +65,26 @@ export function isSameMonth(date: Date, now: Date) {
   return date.getMonth() === now.getMonth() && date.getFullYear() === now.getFullYear();
 }
 
-/** Last `months` calendar months that have spend, oldest first, labelled like "Oct 26". */
+/**
+ * Monthly spend for the last `months` calendar months up to the latest month with spend, oldest first,
+ * labelled like "Oct 26". Months in between with no spend are included as 0 so the axis stays honest.
+ */
 export function monthlyTotals(expenses: Expense[], months = 12) {
-  const buckets = new Map<string, { label: string; amount: number }>();
+  const index = (d: Date) => d.getFullYear() * 12 + d.getMonth();
+  const sums = new Map<number, number>();
   for (const expense of expenses) {
-    const d = expense.expenseDate;
-    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-    const bucket = buckets.get(key) ?? {
-      label: d.toLocaleDateString("en-IN", { month: "short", year: "2-digit" }),
-      amount: 0,
-    };
-    bucket.amount += expense.amount;
-    buckets.set(key, bucket);
+    const i = index(expense.expenseDate);
+    sums.set(i, (sums.get(i) ?? 0) + expense.amount);
   }
-  return [...buckets.entries()]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .slice(-months)
-    .map(([, { label, amount }]) => ({ month: label, amount }));
+  if (!sums.size) return [];
+  const last = Math.max(...sums.keys());
+  const first = Math.max(Math.min(...sums.keys()), last - months + 1);
+  const rows = [];
+  for (let i = first; i <= last; i++) {
+    const label = new Date(Math.floor(i / 12), i % 12, 1).toLocaleDateString("en-IN", { month: "short", year: "2-digit" });
+    rows.push({ month: label, amount: sums.get(i) ?? 0 });
+  }
+  return rows;
 }
 
 /** This month's spend per category against its monthly budget. Only categories with a budget. */

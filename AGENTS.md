@@ -46,12 +46,25 @@ ridv add 450 Lunch -m Truffles -d yesterday -p upi -c food
   "add my share to Expenses" on (INR groups only), the user's share is also logged as a personal expense.
 - Maths lives in `src/split.ts` (minor-unit rounding, balances, greedy settle-up), shared by web + CLI.
 
+## Trips (web only)
+
+`/trips`, `/trip?t=<id>`, `/join#<code>`. A trip is a shared space opened with a code (`crypto.randomUUID()`).
+It is **end-to-end encrypted** (`src/tripCrypto.ts`): the server stores only `tripCodes/{SHA-256(code)}` → trip id +
+the trip's AES-GCM key wrapped by an HKDF key from the code, and every trip doc's content as `{iv, c}` ciphertext.
+The code never leaves browsers (kept per device in localStorage); lose every copy and the trip can't be decrypted.
+Rules gate membership (`trips/{id}/members/{uid}`); join = name a `tripCodes` doc pointing at the trip. Amounts keep
+their entered currency + the rate at entry; balances show in the trip's preferred currency (`src/currency.ts`,
+rates from open.er-api.com, attribution link required). "Part of a group?" on sign-in uses anonymous auth.
+The creator's cover photo is re-encoded in the browser (strips EXIF/GPS) into `media/banner` (≤1600px) and
+`media/icon` (160px square), encrypted like everything else, stored in Firestore (Storage needs the Blaze plan).
+
 ## Layout
 
 | Path | What |
 |---|---|
 | `src/App.tsx` | The whole UI: auth screen, `/cli-login` page, form, categories + budgets, filters, charts, list |
 | `src/SplitPage.tsx`, `src/split.ts` | Split UI (`/split`, `/split?g=<id>`) and its pure money maths |
+| `src/TripPage.tsx`, `src/tripCrypto.ts`, `src/currency.ts` | Trips UI, its encryption, exchange rates |
 | `src/lib.ts` | Pure helpers (money/date formatting, monthly totals, budgets, CSV) — keep logic here, testable |
 | `src/firebase.ts`, `src/types.ts` | Firebase init from `VITE_FIREBASE_*`; shared types |
 | `bin/ridv.mjs` | CLI. Pure helpers are exported and unit-tested; I/O below them |
@@ -91,8 +104,10 @@ Run lint, tests, rules tests and build before pushing. CI runs the same, plus `f
 - GitHub: `Riddhesh2099/expense_tracker` (personal account). Remote uses the `github.com-rid` SSH alias;
   `gh` for this repo needs `GH_CONFIG_DIR=~/.config/gh-personal` (the user's shell alias `ghp`).
   Commit as `Riddhesh Tiwaskar <riddheshwork2099@gmail.com>`.
-- Never push to `main`. Branch → PR → CI green → merge. **Merging to `main` deploys to production**
-  (Hosting + Firestore rules/indexes); only `main` deploys, serialized.
+- No PRs needed: commit to a branch and push it; CI (lint, unit + rules tests, build) runs on every branch push.
+  **Pushing/merging to `main` deploys to production** (Hosting + Firestore rules/indexes; only `main` deploys,
+  serialized, and only after CI passes in the same job). Merge to `main` when the user asks for it, with CI green
+  on the branch head first.
 - CI auth is keyless (Workload Identity Federation → `github-deployer@…` service account). There are no repo
   secrets; don't add a service-account key.
 - gcloud for this project: `--account riddheshwork2099@gmail.com` (the default account may be a work one).
