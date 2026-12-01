@@ -94,6 +94,10 @@ export async function unwrapTripKey(stored: { iv: string; wrapped: string }, cod
   }
 }
 
+/** Raw bytes (e.g. a JPEG) without the JSON/base64 detour, so photos stay ~1.33x their size once stored. */
+export const sealBytes = (key: CryptoKey, bytes: Uint8Array<ArrayBuffer>) => encryptBytes(key, bytes);
+export const openBytes = (key: CryptoKey, sealed: Sealed) => decryptBytes(key, sealed);
+
 export async function seal(key: CryptoKey, value: unknown): Promise<Sealed> {
   return encryptBytes(key, text.encode(JSON.stringify(value)));
 }

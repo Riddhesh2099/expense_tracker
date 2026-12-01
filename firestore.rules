@@ -158,6 +158,22 @@ service cloud.firestore {
         allow create: if validItemCreate(tripId);
         allow update: if validItemUpdate(tripId);
       }
+
+      // Cover photo: an encrypted JPEG banner and a small square icon. Only the trip's creator sets them.
+      // (Firestore, not Storage: Storage needs the Blaze plan. 900k chars of base64 ≈ 675 KB of ciphertext.)
+      match /media/{slot} {
+        allow read: if isTripMember(tripId);
+        allow create, update: if signedIn()
+          && slot in ['banner', 'icon']
+          && get(tripDoc(tripId)).data.owner == request.auth.uid
+          && request.resource.data.keys().hasOnly(['by', 'updatedAt', 'iv', 'c'])
+          && request.resource.data.keys().hasAll(['by', 'updatedAt', 'iv', 'c'])
+          && request.resource.data.by == request.auth.uid
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.iv is string && request.resource.data.iv.size() <= 24
+          && request.resource.data.c is string && request.resource.data.c.size() <= 900000;
+        allow delete: if signedIn() && get(tripDoc(tripId)).data.owner == request.auth.uid;
+      }
     }
 
     match /users/{userId} {

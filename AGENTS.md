@@ -55,6 +55,8 @@ The code never leaves browsers (kept per device in localStorage); lose every cop
 Rules gate membership (`trips/{id}/members/{uid}`); join = name a `tripCodes` doc pointing at the trip. Amounts keep
 their entered currency + the rate at entry; balances show in the trip's preferred currency (`src/currency.ts`,
 rates from open.er-api.com, attribution link required). "Part of a group?" on sign-in uses anonymous auth.
+The creator's cover photo is re-encoded in the browser (strips EXIF/GPS) into `media/banner` (≤1600px) and
+`media/icon` (160px square), encrypted like everything else, stored in Firestore (Storage needs the Blaze plan).
 
 ## Layout
 

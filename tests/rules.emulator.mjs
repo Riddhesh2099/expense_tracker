@@ -262,6 +262,36 @@ test("trips: members can't escalate (owner frozen) or touch others' membership; 
   assert.equal(await call("GET", `trips/${T}`, { uid: "bob" }), 403, "removed member loses access");
 });
 
+test("trip media: only the creator sets the cover; members read it; size and slot are capped", async () => {
+  const T = "TripIIIIIIIIIIIIIIII";
+  assert.equal(await createTrip("alice", T, hash("trip-i")), 200);
+  assert.equal(await join("bob", T, hash("trip-i")), 200);
+  const photo = (uid, extra = {}) => ({ by: str(uid), ...env, ...extra });
+  const setMedia = (uid, slot, fields) =>
+    fetch(`${DOCS}:commit`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenFor(uid)}` },
+      body: JSON.stringify({
+        writes: [
+          {
+            update: { name: `${DB}/trips/${T}/media/${slot}`, fields },
+            updateTransforms: [{ fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }],
+          },
+        ],
+      }),
+    }).then((r) => r.status);
+  assert.equal(await setMedia("alice", "banner", photo("alice")), 200);
+  assert.equal(await setMedia("alice", "banner", photo("alice")), 200, "creator can replace it");
+  assert.equal(await setMedia("bob", "banner", photo("bob")), 403, "members can't change the cover");
+  assert.equal(await setMedia("alice", "wallpaper", photo("alice")), 403, "only banner/icon slots");
+  assert.equal(await setMedia("alice", "icon", photo("alice", { c: str("x".repeat(900_001)) })), 403, "size cap");
+  assert.equal(await setMedia("alice", "icon", photo("alice", { name: str("plaintext") })), 403, "ciphertext only");
+  assert.equal(await call("GET", `trips/${T}/media/banner`, { uid: "bob" }), 200);
+  assert.equal(await call("GET", `trips/${T}/media/banner`, { uid: "mallory" }), 403);
+  assert.equal(await call("DELETE", `trips/${T}/media/banner`, { uid: "bob" }), 403);
+  assert.equal(await call("DELETE", `trips/${T}/media/banner`, { uid: "alice" }), 200);
+});
+
 test("users/{uid}/trips: own list only", async () => {
   const f = { joinedAt: { timestampValue: new Date().toISOString() } };
   assert.equal(await call("POST", "users/alice/trips?documentId=t1", { uid: "alice", fields: f }), 200);

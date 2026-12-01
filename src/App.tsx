@@ -1052,9 +1052,36 @@ function TopbarActions() {
   );
 }
 
+/** Decorative travel scene behind the hub: sun, three mountain ranges, a dashed flight path. Colors are theme vars. */
+function HubScene() {
+  return (
+    <svg className="hub-scene" viewBox="0 0 1440 420" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+      <defs>
+        <linearGradient id="hub-sun" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#fb923c" />
+          <stop offset="100%" stopColor="#ec4899" />
+        </linearGradient>
+      </defs>
+      <circle className="scene-sun" cx="1120" cy="200" r="78" fill="url(#hub-sun)" />
+      <path className="scene-flight" d="M140 190 Q 640 20 1270 120" />
+      <path className="scene-plane" d="M1270 120 l-22 -4 l6 6 l-10 10 l6 2 l12 -8 l8 6 z" />
+      <path
+        className="scene-far"
+        d="M0 300 L120 228 L240 282 L380 186 L520 268 L660 206 L800 280 L960 196 L1100 268 L1240 216 L1440 282 V420 H0 Z"
+      />
+      <path
+        className="scene-mid"
+        d="M0 336 L160 262 L300 322 L460 250 L620 332 L780 270 L940 340 L1100 280 L1260 332 L1440 290 V420 H0 Z"
+      />
+      <path className="scene-near" d="M0 372 C 240 326, 480 400, 720 356 S 1200 334, 1440 376 V420 H0 Z" />
+    </svg>
+  );
+}
+
 function Hub({ user, monthTotal }: { user: User; monthTotal: number }) {
   return (
-    <main className="shell">
+    <main className="shell hub-shell">
+      <HubScene />
       <header className="topbar">
         <div>
           <p className="eyebrow">Ridventure</p>

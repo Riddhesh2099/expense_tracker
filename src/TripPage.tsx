@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 import type { User } from "firebase/auth";
 import {
   ArrowRightLeft,
+  Camera,
   Check,
   Copy,
   ExternalLink,
@@ -40,9 +41,11 @@ import {
   newTripKey,
   normalizeCode,
   open,
+  openBytes,
   pendingTripCode,
   safeUrl,
   seal,
+  sealBytes,
   setPendingTripCode,
   type Sealed,
   unwrapTripKey,
@@ -127,6 +130,86 @@ async function joinTrip(user: User, input: string) {
   return tripId;
 }
 
+// ---------- cover photo (encrypted JPEGs in trips/{id}/media/{banner,icon}) ----------
+
+const MAX_PHOTO_BYTES = 450_000; // keeps the sealed base64 under the 900k-char rules cap with room to spare
+
+/**
+ * Re-encode through a canvas: resizes, and drops EXIF metadata (GPS location, camera) from the original.
+ * `square` center-crops to a side of `maxW`; otherwise fits inside maxW x maxH.
+ */
+async function toJpeg(file: File, maxW: number, maxH: number, square = false) {
+  const bitmap = await createImageBitmap(file).catch(() => {
+    throw new Error("This browser can't read that image format. Try a JPEG or PNG.");
+  });
+  let [sx, sy, sw, sh] = [0, 0, bitmap.width, bitmap.height];
+  let w: number;
+  let h: number;
+  if (square) {
+    const side = Math.min(sw, sh);
+    [sx, sy, sw, sh] = [(sw - side) / 2, (sh - side) / 2, side, side];
+    w = h = Math.min(maxW, side);
+  } else {
+    const scale = Math.min(1, maxW / sw, maxH / sh);
+    [w, h] = [Math.round(sw * scale), Math.round(sh * scale)];
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  canvas.getContext("2d")?.drawImage(bitmap, sx, sy, sw, sh, 0, 0, w, h);
+  bitmap.close();
+  for (const quality of [0.82, 0.7, 0.55, 0.4]) {
+    const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/jpeg", quality));
+    if (blob && blob.size <= MAX_PHOTO_BYTES) return new Uint8Array(await blob.arrayBuffer());
+  }
+  throw new Error("That photo is too large even after compressing. Try a smaller one.");
+}
+
+async function saveCoverPhoto(tripId: string, key: CryptoKey, uid: string, file: File) {
+  if (!db) return;
+  if (!file.type.startsWith("image/")) throw new Error("Pick an image file (JPEG, PNG or WebP).");
+  if (file.size > 30_000_000) throw new Error("That file is over 30 MB. Pick a smaller photo.");
+  const [banner, icon] = await Promise.all([toJpeg(file, 1600, 900), toJpeg(file, 160, 160, true)]);
+  const batch = writeBatch(db);
+  batch.set(doc(db, "trips", tripId, "media", "banner"), { by: uid, updatedAt: serverTimestamp(), ...(await sealBytes(key, banner)) });
+  batch.set(doc(db, "trips", tripId, "media", "icon"), { by: uid, updatedAt: serverTimestamp(), ...(await sealBytes(key, icon)) });
+  await batch.commit();
+}
+
+/** Decrypted photo as an object URL (revoked when it changes or the component goes away); null if none. */
+function usePhoto(key: CryptoKey | null, tripId: string, slot: "banner" | "icon") {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!db || !key) return;
+    let current: string | null = null;
+    let alive = true;
+    const unsubscribe = onSnapshot(
+      doc(db, "trips", tripId, "media", slot),
+      async (snap) => {
+        let next: string | null = null;
+        if (snap.exists()) {
+          try {
+            next = URL.createObjectURL(new Blob([await openBytes(key, snap.data() as Sealed)], { type: "image/jpeg" }));
+          } catch {
+            next = null;
+          }
+        }
+        if (!alive) return next && URL.revokeObjectURL(next);
+        if (current) URL.revokeObjectURL(current);
+        current = next;
+        setUrl(next);
+      },
+      () => setUrl(null),
+    );
+    return () => {
+      alive = false;
+      unsubscribe();
+      if (current) URL.revokeObjectURL(current);
+    };
+  }, [key, tripId, slot]);
+  return url;
+}
+
 const firstName = (user: User) => user.displayName?.split(" ")[0] || user.email?.split("@")[0] || "";
 
 // ---------- pages ----------
@@ -140,6 +223,7 @@ function TripList({ user }: { user: User }) {
   const [trips, setTrips] = useState<{ id: string; joinedAt: Date }[]>([]);
   const [name, setName] = useState("");
   const [currency, setCurrency] = useState("INR");
+  const [photo, setPhoto] = useState<File | null>(null);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -195,7 +279,12 @@ function TripList({ user }: { user: User }) {
           ...(await seal(key, { name: me, uid: user.uid } satisfies Person)),
         });
       }
-      window.location.assign(`/trip?t=${tripRef.id}&new=1`);
+      let photoFailed = false;
+      if (photo) {
+        // The trip exists either way; a bad photo shouldn't lose it. They can retry from the trip page.
+        await saveCoverPhoto(tripRef.id, key, user.uid, photo).catch(() => (photoFailed = true));
+      }
+      window.location.assign(`/trip?t=${tripRef.id}&new=1${photoFailed ? "&photo=failed" : ""}`);
     } catch (caught) {
       setError(errorText(caught, "Couldn't create the trip."));
       setBusy(false);
@@ -252,9 +341,13 @@ function TripList({ user }: { user: User }) {
               Preferred currency
               <CurrencySelect value={currency} onChange={setCurrency} rates={cachedRates()} />
             </label>
+            <label className="field-label">
+              Cover photo (optional)
+              <input type="file" accept="image/*" onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} />
+            </label>
             <button disabled={busy}>
               <Check size={18} />
-              Create trip
+              {busy ? "Creating…" : "Create trip"}
             </button>
           </form>
           <form className="panel form-panel" onSubmit={join}>
@@ -281,19 +374,22 @@ function TripList({ user }: { user: User }) {
 function TripCard({ tripId, uid }: { tripId: string; uid: string }) {
   const code = savedCodes()[tripId];
   const [meta, setMeta] = useState<TripMeta | null>(null);
+  const [key, setKey] = useState<CryptoKey | null>(null);
   const [state, setState] = useState<"loading" | "ok" | "locked" | "gone">(code ? "loading" : "locked");
+  const icon = usePhoto(state === "ok" ? key : null, tripId, "icon");
 
   useEffect(() => {
     if (!db || !code) return;
     let alive = true;
     (async () => {
       try {
-        const key = await keyFor(tripId, code);
+        const tripKey = await keyFor(tripId, code);
         const snap = await getDoc(doc(db!, "trips", tripId));
         if (!snap.exists()) throw new Error("gone");
-        const value = await open<TripMeta>(key, snap.data() as Sealed);
+        const value = await open<TripMeta>(tripKey, snap.data() as Sealed);
         if (alive) {
           setMeta(value);
+          setKey(tripKey);
           setState("ok");
         }
       } catch {
@@ -313,9 +409,7 @@ function TripCard({ tripId, uid }: { tripId: string; uid: string }) {
 
   return (
     <a className="trip-card" href={`/trip?t=${tripId}`}>
-      <span className="trip-card-icon">
-        <Plane size={18} />
-      </span>
+      <span className="trip-card-icon">{icon ? <img src={icon} alt="" /> : <Plane size={18} />}</span>
       <span className="trip-card-text">
         <strong>{state === "ok" ? meta?.name : state === "loading" ? "Unlocking…" : state === "locked" ? "Locked trip" : "Unavailable"}</strong>
         <span>
@@ -383,7 +477,37 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
   const [error, setError] = useState("");
   const [rates, setRates] = useState<Rates | null>(cachedRates());
   const [syncing, setSyncing] = useState(false);
-  const isNew = new URLSearchParams(window.location.search).get("new") === "1";
+  const params = new URLSearchParams(window.location.search);
+  const isNew = params.get("new") === "1";
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const banner = usePhoto(key, tripId, "banner");
+  const icon = usePhoto(key, tripId, "icon");
+
+  useEffect(() => {
+    if (params.get("photo") === "failed") setError("The trip was created, but the cover photo couldn't be saved. Try another one.");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function changePhoto(file: File | undefined) {
+    if (!file || !key) return;
+    setPhotoBusy(true);
+    setError("");
+    try {
+      await saveCoverPhoto(tripId, key, user.uid, file);
+    } catch (caught) {
+      setError(errorText(caught, "Couldn't save the photo."));
+    } finally {
+      setPhotoBusy(false);
+    }
+  }
+
+  async function removePhoto() {
+    if (!db || !window.confirm("Remove the cover photo for everyone?")) return;
+    const batch = writeBatch(db);
+    batch.delete(doc(db, "trips", tripId, "media", "banner"));
+    batch.delete(doc(db, "trips", tripId, "media", "icon"));
+    await batch.commit();
+  }
 
   useEffect(() => {
     if (!code) return;
@@ -479,20 +603,50 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
 
   return (
     <main className="shell trip-shell">
-      <header className="trip-hero">
-        <div>
-          <a className="eyebrow" href="/trips">
-            ← Trips
-          </a>
-          <h1>{meta?.name ?? "…"}</h1>
-          <p>
-            End-to-end encrypted · {people.length} {people.length === 1 ? "person" : "people"}
-          </p>
+      <header
+        className={`trip-hero ${banner ? "has-photo" : ""}`}
+        style={banner ? { backgroundImage: `linear-gradient(180deg, rgba(15,23,42,0.15), rgba(15,23,42,0.7)), url(${banner})` } : undefined}
+      >
+        <div className="trip-hero-main">
+          {icon && <img className="trip-hero-icon" src={icon} alt="" />}
+          <div>
+            <a className="eyebrow" href="/trips">
+              ← Trips
+            </a>
+            <h1>{meta?.name ?? "…"}</h1>
+            <p>
+              End-to-end encrypted · {people.length} {people.length === 1 ? "person" : "people"}
+            </p>
+          </div>
         </div>
-        <label className="field-label preferred">
-          Preferred currency
-          <CurrencySelect value={currency} onChange={(next) => meta && saveMeta({ ...meta, currency: next })} rates={rates} />
-        </label>
+        <div className="trip-hero-side">
+          {owner === user.uid && (
+            <div className="photo-actions">
+              <label className={`photo-button ${photoBusy ? "busy" : ""}`}>
+                <Camera size={15} />
+                {photoBusy ? "Saving…" : banner ? "Change photo" : "Add cover photo"}
+                <input
+                  type="file"
+                  accept="image/*"
+                  disabled={photoBusy}
+                  onChange={(e) => {
+                    void changePhoto(e.target.files?.[0]);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+              {banner && (
+                <button className="photo-button" onClick={removePhoto} aria-label="Remove cover photo">
+                  <Trash2 size={15} />
+                </button>
+              )}
+            </div>
+          )}
+          <label className="field-label preferred">
+            Preferred currency
+            <CurrencySelect value={currency} onChange={(next) => meta && saveMeta({ ...meta, currency: next })} rates={rates} />
+          </label>
+        </div>
       </header>
 
       {error && <p className="error banner">{error}</p>}
@@ -1054,7 +1208,7 @@ function TripDanger({ user, tripId, code, isOwner }: { user: User; tripId: strin
     setBusy(true);
     // ponytail: one batch caps at 500 writes; chunk it if a trip ever holds more items than that.
     const batch = writeBatch(db);
-    for (const kind of ["people", "expenses", "settlements", "links", "members"]) {
+    for (const kind of ["people", "expenses", "settlements", "links", "media", "members"]) {
       (await getDocs(collection(db, "trips", tripId, kind))).docs.forEach((d) => batch.delete(d.ref));
     }
     batch.delete(doc(db, "tripCodes", await lookupId(code)));

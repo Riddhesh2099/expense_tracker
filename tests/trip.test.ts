@@ -6,8 +6,10 @@ import {
   newTripKey,
   normalizeCode,
   open,
+  openBytes,
   safeUrl,
   seal,
+  sealBytes,
   unwrapTripKey,
   wrapTripKey,
 } from "../src/tripCrypto.ts";
@@ -31,6 +33,14 @@ test("ciphertext hides the content and uses a fresh IV each time", async () => {
   assert.ok(!atob(a.c).includes("Secret"));
   const tampered = { ...a, c: btoa("x" + atob(a.c).slice(1)) };
   await assert.rejects(open(key, tampered));
+});
+
+test("photo bytes round-trip and need the trip key", async () => {
+  const key = await newTripKey();
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9]);
+  const sealed = await sealBytes(key, jpeg);
+  assert.deepEqual(await openBytes(key, sealed), jpeg);
+  await assert.rejects(openBytes(await newTripKey(), sealed));
 });
 
 test("lookupId is a stable 64-hex hash that differs from the code", async () => {

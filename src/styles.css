@@ -679,6 +679,68 @@ textarea:focus-visible {
 
 /* ---------- Hub ---------- */
 
+.hub-shell {
+  min-height: 100vh;
+}
+
+.hub-shell > :not(.hub-scene) {
+  position: relative;
+  z-index: 1;
+}
+
+.hub-scene {
+  bottom: 0;
+  height: min(46vh, 420px);
+  left: 0;
+  pointer-events: none;
+  position: fixed;
+  width: 100%;
+  z-index: 0;
+}
+
+.scene-sun {
+  opacity: 0.55;
+}
+
+.scene-flight {
+  fill: none;
+  stroke: var(--accent);
+  stroke-dasharray: 6 10;
+  stroke-linecap: round;
+  stroke-opacity: 0.45;
+  stroke-width: 2.5;
+}
+
+.scene-plane {
+  fill: var(--accent);
+  opacity: 0.6;
+}
+
+.scene-far {
+  fill: #6366f1;
+  opacity: 0.16;
+}
+
+.scene-mid {
+  fill: #db2777;
+  opacity: 0.13;
+}
+
+.scene-near {
+  fill: #f97316;
+  opacity: 0.14;
+}
+
+:root[data-theme="dark"] .scene-sun {
+  opacity: 0.35;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .scene-sun {
+    opacity: 0.35;
+  }
+}
+
 .brand-title {
   background: linear-gradient(90deg, #4f46e5, #db2777 60%, #f97316);
   -webkit-background-clip: text;
@@ -889,6 +951,78 @@ a.hub-tile:hover {
   justify-content: space-between;
   margin-bottom: 16px;
   padding: 22px;
+}
+
+.trip-hero.has-photo {
+  background-position: center;
+  background-size: cover;
+  min-height: 240px;
+}
+
+.trip-hero h1 {
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.25);
+}
+
+.trip-hero-main {
+  align-items: flex-end;
+  display: flex;
+  gap: 16px;
+}
+
+.trip-hero-icon {
+  border: 3px solid rgba(255, 255, 255, 0.85);
+  border-radius: 18px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
+  height: 76px;
+  object-fit: cover;
+  width: 76px;
+}
+
+.trip-hero-side {
+  align-items: flex-end;
+  display: grid;
+  gap: 10px;
+  justify-items: end;
+}
+
+.photo-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.photo-button {
+  align-items: center;
+  backdrop-filter: blur(6px);
+  background: rgba(15, 23, 42, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 999px;
+  color: #fff;
+  cursor: pointer;
+  display: inline-flex;
+  font-size: 0.84rem;
+  font-weight: 700;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 12px;
+}
+
+.photo-button:hover {
+  background: rgba(15, 23, 42, 0.55);
+}
+
+.photo-button.busy {
+  opacity: 0.7;
+}
+
+.photo-button input {
+  display: none;
+}
+
+.trip-card-icon img {
+  border-radius: 12px;
+  height: 40px;
+  object-fit: cover;
+  width: 40px;
 }
 
 .trip-hero .eyebrow {
@@ -1525,6 +1659,21 @@ details.settled .link-button {
 
   .row-actions .icon-only {
     width: 30px;
+  }
+
+  .trip-hero-icon {
+    border-radius: 14px;
+    height: 56px;
+    width: 56px;
+  }
+
+  .trip-hero-side {
+    justify-items: start;
+  }
+
+  .split-pane .field-grid > input:first-child,
+  .amount-field {
+    grid-column: 1 / -1;
   }
 
   /* Phones: the list is what you come for; charts go below it. */
