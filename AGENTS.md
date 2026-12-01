@@ -104,8 +104,10 @@ Run lint, tests, rules tests and build before pushing. CI runs the same, plus `f
 - GitHub: `Riddhesh2099/expense_tracker` (personal account). Remote uses the `github.com-rid` SSH alias;
   `gh` for this repo needs `GH_CONFIG_DIR=~/.config/gh-personal` (the user's shell alias `ghp`).
   Commit as `Riddhesh Tiwaskar <riddheshwork2099@gmail.com>`.
-- Never push to `main`. Branch → PR → CI green → merge. **Merging to `main` deploys to production**
-  (Hosting + Firestore rules/indexes); only `main` deploys, serialized.
+- No PRs needed: commit to a branch and push it; CI (lint, unit + rules tests, build) runs on every branch push.
+  **Pushing/merging to `main` deploys to production** (Hosting + Firestore rules/indexes; only `main` deploys,
+  serialized, and only after CI passes in the same job). Merge to `main` when the user asks for it, with CI green
+  on the branch head first.
 - CI auth is keyless (Workload Identity Federation → `github-deployer@…` service account). There are no repo
   secrets; don't add a service-account key.
 - gcloud for this project: `--account riddheshwork2099@gmail.com` (the default account may be a work one).
