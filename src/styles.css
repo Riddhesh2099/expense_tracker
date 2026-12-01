@@ -776,7 +776,8 @@ textarea:focus-visible {
   background: var(--grad-trip);
 }
 
-a.hub-tile:hover {
+/* Both tiles lift: General is a <div> holding two links, Trips is itself a link. */
+.hub-tile:hover {
   box-shadow: 0 24px 50px var(--shadow-strong);
   transform: translateY(-2px);
 }
