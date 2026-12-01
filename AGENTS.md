@@ -57,6 +57,8 @@ their entered currency + the rate at entry; balances show in the trip's preferre
 rates from open.er-api.com, attribution link required). "Part of a group?" on sign-in uses anonymous auth.
 The creator's cover photo is re-encoded in the browser (strips EXIF/GPS) into `media/banner` (≤1600px) and
 `media/icon` (160px square), encrypted like everything else, stored in Firestore (Storage needs the Blaze plan).
+Keep-style notes/checklists (bucket lists) live in `trips/{id}/notes` (`src/TripNotes.tsx`); saved on close, not per
+keystroke (one write per edit); any member edits any note, last write wins.
 
 ## Layout
 

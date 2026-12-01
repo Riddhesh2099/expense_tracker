@@ -1251,6 +1251,248 @@ details.settled .link-button {
   }
 }
 
+/* ---------- Trip notes (Keep-style) ---------- */
+
+.trip-layout:has(+ .notes-board) {
+  margin-bottom: 16px;
+}
+
+.notes-board {
+  margin-bottom: 40px;
+}
+
+/* Note colours: a tint of the surface, so they read in both themes. */
+.note-plain { --note: var(--surface); }
+.note-yellow { --note: color-mix(in srgb, #facc15 28%, var(--surface)); }
+.note-green { --note: color-mix(in srgb, #4ade80 24%, var(--surface)); }
+.note-blue { --note: color-mix(in srgb, #60a5fa 26%, var(--surface)); }
+.note-pink { --note: color-mix(in srgb, #f472b6 24%, var(--surface)); }
+.note-purple { --note: color-mix(in srgb, #a78bfa 26%, var(--surface)); }
+
+.note-composer {
+  background: var(--note, var(--surface));
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 2px 10px var(--shadow);
+  display: grid;
+  gap: 8px;
+  margin: 0 auto 18px;
+  max-width: 600px;
+  padding: 10px 12px;
+}
+
+.note-composer.collapsed {
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.composer-start {
+  background: none;
+  color: var(--muted);
+  font-weight: 600;
+  justify-content: flex-start;
+  min-height: 40px;
+  padding: 0 4px;
+}
+
+.note-title-input,
+.note-body-input,
+.note-checklist.editing input:not([type="checkbox"]) {
+  background: transparent;
+  border: 0;
+  min-height: 0;
+  padding: 4px;
+}
+
+.note-title-input {
+  font-weight: 700;
+}
+
+.note-body-input {
+  resize: vertical;
+}
+
+.note-toolbar {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.note-toolbar .spacer {
+  flex: 1;
+}
+
+.note-toolbar .icon-only {
+  height: 34px;
+  min-height: 34px;
+  width: 34px;
+}
+
+.color-dots {
+  display: flex;
+  gap: 4px;
+}
+
+.color-dot {
+  background: var(--note);
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  height: 22px;
+  min-height: 22px;
+  padding: 0;
+  width: 22px;
+}
+
+.color-dot.on {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.notes-grid {
+  column-gap: 12px;
+  columns: 4 220px;
+}
+
+.note-card {
+  background: var(--note);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  break-inside: avoid;
+  margin-bottom: 12px;
+  position: relative;
+  transition: box-shadow 0.15s;
+}
+
+@media (hover: hover) {
+  .note-card:hover {
+    box-shadow: 0 6px 18px var(--shadow-strong);
+  }
+
+  .note-card .note-pin {
+    opacity: 0;
+  }
+
+  .note-card:hover .note-pin,
+  .note-card .note-pin:focus-visible {
+    opacity: 1;
+  }
+}
+
+.note-pin {
+  background: transparent;
+  color: var(--muted);
+  height: 30px;
+  min-height: 30px;
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  width: 30px;
+}
+
+.note-open {
+  cursor: pointer;
+  padding: 12px 14px;
+}
+
+.note-open h3 {
+  font-size: 0.98rem;
+  margin: 0 26px 6px 0;
+  overflow-wrap: anywhere;
+}
+
+.note-body {
+  color: var(--text);
+  display: -webkit-box;
+  font-size: 0.9rem;
+  margin: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 12;
+}
+
+.note-checklist {
+  display: grid;
+  gap: 4px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.note-checklist li {
+  align-items: center;
+  display: grid;
+  font-size: 0.9rem;
+  gap: 8px;
+  grid-template-columns: 18px minmax(0, 1fr);
+}
+
+.note-checklist.editing li {
+  grid-template-columns: 18px minmax(0, 1fr) 30px;
+}
+
+.note-checklist input[type="checkbox"] {
+  height: 16px;
+  margin: 0;
+  min-height: 0;
+  width: 16px;
+}
+
+.note-checklist li.done span,
+.note-checklist li.done input:not([type="checkbox"]) {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.note-checklist li.more {
+  color: var(--muted);
+  display: block;
+  font-size: 0.8rem;
+}
+
+.note-checklist .icon-only {
+  height: 30px;
+  min-height: 30px;
+  width: 30px;
+}
+
+.add-item {
+  background: none;
+  color: var(--muted);
+  gap: 6px;
+  justify-content: flex-start;
+  min-height: 32px;
+  padding: 0 2px;
+}
+
+.note-dialog {
+  background: var(--note, var(--surface));
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 30px 80px var(--shadow-strong);
+  color: var(--text);
+  padding: 0;
+  width: min(640px, calc(100vw - 24px));
+}
+
+.note-dialog::backdrop {
+  background: rgba(15, 23, 42, 0.45);
+}
+
+.note-dialog-inner {
+  display: grid;
+  gap: 8px;
+  max-height: min(80vh, 720px);
+  overflow: auto;
+  padding: 14px 16px;
+}
+
+.note-dialog .note-body-input {
+  min-height: 220px;
+}
+
 .info-tip {
   display: inline-flex;
   position: relative;

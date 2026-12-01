@@ -35,6 +35,7 @@ import { db } from "./firebase";
 import { formatInputDate } from "./lib";
 import { balances, computeShares, formatCurrency, parseMoney, simplify } from "./split";
 import { cachedRates, COMMON_CURRENCIES, convert, fetchRates, RATES_SOURCE, rateOf, type Rates } from "./currency";
+import { NotesBoard, type TripNote } from "./TripNotes";
 import {
   lookupId,
   newTripCode,
@@ -69,6 +70,7 @@ type TripExpense = {
 type TripSettlement = { from: string; to: string; amount: number; currency: string; date: string };
 type TripLink = { title: string; url: string };
 type Item<T> = T & { id: string; by: string; createdAt: Date };
+type ItemKind = "people" | "expenses" | "settlements" | "links" | "notes";
 
 // ---------- codes kept on this device (the server never sees them) ----------
 
@@ -535,6 +537,7 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
   const expenses = useSealed<TripExpense>(key, `trips/${tripId}/expenses`, onError);
   const settlements = useSealed<TripSettlement>(key, `trips/${tripId}/settlements`, onError);
   const links = useSealed<TripLink>(key, `trips/${tripId}/links`, onError);
+  const notes = useSealed<TripNote>(key, `trips/${tripId}/notes`, onError);
 
   async function sync() {
     setSyncing(true);
@@ -554,12 +557,18 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function addItem(kind: "people" | "expenses" | "settlements" | "links", value: unknown) {
+  async function addItem(kind: ItemKind, value: unknown) {
     if (!db || !key) return;
     await addDoc(collection(db, "trips", tripId, kind), { by: user.uid, createdAt: serverTimestamp(), ...(await seal(key, value)) });
   }
 
-  async function removeItem(kind: "people" | "expenses" | "settlements" | "links", id: string) {
+  // Re-encrypts the whole item; rules only let iv/c change, so author and createdAt stay as they were.
+  async function updateItem(kind: ItemKind, id: string, value: unknown) {
+    if (!db || !key) return;
+    await updateDoc(doc(db, "trips", tripId, kind, id), { ...(await seal(key, value)) });
+  }
+
+  async function removeItem(kind: ItemKind, id: string) {
     if (!db) return;
     await deleteDoc(doc(db, "trips", tripId, kind, id));
   }
@@ -672,6 +681,13 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
           <TripDanger user={user} tripId={tripId} code={code} isOwner={owner === user.uid} />
         </div>
       </section>
+
+      <NotesBoard
+        notes={notes}
+        onAdd={(note) => addItem("notes", note)}
+        onSave={(id, note) => updateItem("notes", id, note)}
+        onRemove={(id) => removeItem("notes", id)}
+      />
     </main>
   );
 }
@@ -1237,7 +1253,7 @@ function TripDanger({ user, tripId, code, isOwner }: { user: User; tripId: strin
     setBusy(true);
     // ponytail: one batch caps at 500 writes; chunk it if a trip ever holds more items than that.
     const batch = writeBatch(db);
-    for (const kind of ["people", "expenses", "settlements", "links", "media", "members"]) {
+    for (const kind of ["people", "expenses", "settlements", "links", "notes", "media", "members"]) {
       (await getDocs(collection(db, "trips", tripId, kind))).docs.forEach((d) => batch.delete(d.ref));
     }
     batch.delete(doc(db, "tripCodes", await lookupId(code)));
