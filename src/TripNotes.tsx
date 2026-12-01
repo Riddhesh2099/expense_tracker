@@ -1,8 +1,8 @@
 // Keep-style notes and checklists (bucket lists) for a trip. Pure UI: the trip page encrypts and stores them.
 import { useEffect, useRef, useState } from "react";
 import { CheckSquare, NotebookPen, Pin, PinOff, Plus, Trash2, X } from "lucide-react";
+import { type ChecklistItem, newItemId, NOTE_LIMITS, noteProblem, toBody, toItems } from "./notes";
 
-export type ChecklistItem = { id: string; text: string; done: boolean };
 export type TripNote = {
   title: string;
   body: string; // plain text; empty for checklists
@@ -14,18 +14,6 @@ type Stored = TripNote & { id: string; by: string; createdAt: Date };
 export type NoteColor = "plain" | "yellow" | "green" | "blue" | "pink" | "purple";
 
 const COLORS: NoteColor[] = ["plain", "yellow", "green", "blue", "pink", "purple"];
-const newItemId = () => crypto.randomUUID().slice(0, 8);
-const MAX_BODY = 20_000; // well under the 100k-char ciphertext cap in firestore.rules
-
-/** Text ↔ checklist: each non-empty line becomes an item, and back. */
-function toItems(body: string): ChecklistItem[] {
-  return body
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((text) => ({ id: newItemId(), text, done: false }));
-}
-const toBody = (items: ChecklistItem[]) => items.map((i) => i.text).join("\n");
 
 export function NotesBoard({
   notes,
@@ -93,15 +81,20 @@ function Composer({ onAdd }: { onAdd: (note: TripNote) => Promise<void> }) {
   const [expanded, setExpanded] = useState(false);
   const [draft, setDraft] = useState<TripNote>({ title: "", body: "", items: null, color: "plain", pinned: false });
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
 
   const empty = !draft.title.trim() && !draft.body.trim() && !draft.items?.some((i) => i.text.trim());
 
   async function save() {
     if (empty) return reset();
+    const problem = noteProblem(draft);
+    if (problem) return setError(problem);
     setBusy(true);
     try {
       await onAdd({ ...draft, title: draft.title.trim(), items: draft.items?.filter((i) => i.text.trim()) ?? null });
       reset();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Couldn't save the note.");
     } finally {
       setBusy(false);
     }
@@ -109,6 +102,7 @@ function Composer({ onAdd }: { onAdd: (note: TripNote) => Promise<void> }) {
 
   function reset() {
     setDraft({ title: "", body: "", items: null, color: "plain", pinned: false });
+    setError("");
     setExpanded(false);
   }
 
@@ -138,6 +132,7 @@ function Composer({ onAdd }: { onAdd: (note: TripNote) => Promise<void> }) {
   return (
     <div className={`note-composer note-${draft.color}`}>
       <NoteFields note={draft} onChange={setDraft} autoFocus />
+      {error && <p className="error">{error}</p>}
       <div className="note-toolbar">
         <ColorPicker value={draft.color} onChange={(color) => setDraft({ ...draft, color })} />
         <ModeToggle note={draft} onChange={setDraft} />
@@ -215,6 +210,7 @@ function NoteDialog({
   onRemove: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const [error, setError] = useState("");
   const [draft, setDraft] = useState<TripNote>({
     title: note.title,
     body: note.body,
@@ -230,6 +226,8 @@ function NoteDialog({
   // Save on close only if something changed: one write per edit session, not per keystroke.
   const close = () => {
     const changed = JSON.stringify(draft) !== JSON.stringify({ title: note.title, body: note.body, items: note.items, color: note.color, pinned: note.pinned });
+    const problem = changed ? noteProblem(draft) : null;
+    if (problem) return setError(problem); // stay open so nothing is lost
     onClose(changed ? { ...draft, items: draft.items?.filter((i) => i.text.trim()) ?? null } : null);
   };
 
@@ -245,6 +243,7 @@ function NoteDialog({
     >
       <div className="note-dialog-inner">
         <NoteFields note={draft} onChange={setDraft} />
+        {error && <p className="error">{error}</p>}
         <div className="note-toolbar">
           <ColorPicker value={draft.color} onChange={(color) => setDraft({ ...draft, color })} />
           <ModeToggle note={draft} onChange={setDraft} />
@@ -261,8 +260,20 @@ function NoteDialog({
   );
 }
 
+/** "4,100 / 5,000" once a field passes 80% of its limit; nothing before that. */
+function Counter({ used, limit, unit = "" }: { used: number; limit: number; unit?: string }) {
+  if (used < limit * 0.8) return null;
+  return (
+    <span className={`note-counter ${used >= limit ? "full" : ""}`} aria-live="polite">
+      {used.toLocaleString("en-IN")} / {limit.toLocaleString("en-IN")}
+      {unit}
+    </span>
+  );
+}
+
 function NoteFields({ note, onChange, autoFocus = false }: { note: TripNote; onChange: (n: TripNote) => void; autoFocus?: boolean }) {
   const setItems = (items: ChecklistItem[]) => onChange({ ...note, items });
+  const listFull = (note.items?.length ?? 0) >= NOTE_LIMITS.items;
   return (
     <>
       <input
@@ -270,7 +281,7 @@ function NoteFields({ note, onChange, autoFocus = false }: { note: TripNote; onC
         value={note.title}
         onChange={(e) => onChange({ ...note, title: e.target.value })}
         placeholder="Title"
-        maxLength={120}
+        maxLength={NOTE_LIMITS.title}
         aria-label="Note title"
       />
       {note.items ? (
@@ -290,13 +301,14 @@ function NoteFields({ note, onChange, autoFocus = false }: { note: TripNote; onC
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
+                    if (listFull) return;
                     const next = [...note.items!];
                     next.splice(index + 1, 0, { id: newItemId(), text: "", done: false });
                     setItems(next);
                   }
                 }}
                 placeholder="List item"
-                maxLength={300}
+                maxLength={NOTE_LIMITS.itemText}
                 aria-label="List item"
               />
               <button
@@ -309,28 +321,36 @@ function NoteFields({ note, onChange, autoFocus = false }: { note: TripNote; onC
               </button>
             </li>
           ))}
-          <li>
-            <button
-              type="button"
-              className="link-button add-item"
-              onClick={() => setItems([...note.items!, { id: newItemId(), text: "", done: false }])}
-            >
-              <Plus size={14} />
-              List item
-            </button>
+          <li className="list-foot">
+            {listFull ? (
+              <span className="hint small">Checklists hold up to {NOTE_LIMITS.items} items.</span>
+            ) : (
+              <button
+                type="button"
+                className="link-button add-item"
+                onClick={() => setItems([...note.items!, { id: newItemId(), text: "", done: false }])}
+              >
+                <Plus size={14} />
+                List item
+              </button>
+            )}
+            <Counter used={note.items.length} limit={NOTE_LIMITS.items} unit=" items" />
           </li>
         </ul>
       ) : (
-        <textarea
-          className="note-body-input"
-          value={note.body}
-          onChange={(e) => onChange({ ...note, body: e.target.value })}
-          placeholder="Take a note…"
-          rows={4}
-          maxLength={MAX_BODY}
-          autoFocus={autoFocus}
-          aria-label="Note text"
-        />
+        <>
+          <textarea
+            className="note-body-input"
+            value={note.body}
+            onChange={(e) => onChange({ ...note, body: e.target.value })}
+            placeholder="Take a note…"
+            rows={4}
+            maxLength={NOTE_LIMITS.body}
+            autoFocus={autoFocus}
+            aria-label="Note text"
+          />
+          <Counter used={note.body.length} limit={NOTE_LIMITS.body} />
+        </>
       )}
     </>
   );

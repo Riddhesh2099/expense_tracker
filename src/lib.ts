@@ -100,7 +100,7 @@ export function budgetStatus(categories: Category[], expenses: Expense[], now = 
     });
 }
 
-function csvCell(value: string | number) {
+export function csvCell(value: string | number) {
   // Text starting with = + - @ is run as a formula by Excel/Sheets; a leading ' keeps it literal.
   const text = typeof value === "string" && /^[=+\-@\t\r]/.test(value) ? `'${value}` : String(value);
   return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;

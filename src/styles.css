@@ -1251,6 +1251,178 @@ details.settled .link-button {
   }
 }
 
+/* ---------- Trip spending ---------- */
+
+.push-right {
+  margin-left: auto;
+}
+
+a.link-chip {
+  text-decoration: none;
+}
+
+a.link-chip:hover {
+  background: var(--accent);
+  color: var(--on-primary);
+}
+
+.spending-card {
+  color: inherit;
+  display: block;
+  text-decoration: none;
+  transition: border-color 0.15s, transform 0.15s;
+}
+
+@media (hover: hover) {
+  .spending-card:hover {
+    border-color: #f97316;
+    transform: translateY(-1px);
+  }
+}
+
+.spending-card:active {
+  transform: scale(0.99);
+}
+
+.open-arrow {
+  color: var(--accent);
+  font-size: 0.84rem;
+  font-weight: 700;
+}
+
+.spending-facts {
+  display: grid;
+  gap: 10px 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0;
+}
+
+.spending-facts dt {
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
+.spending-facts dd {
+  font-weight: 700;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.spending-layout {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+  margin: 16px 0 40px;
+}
+
+.legend-swatch {
+  border-radius: 3px;
+  display: inline-block;
+  height: 10px;
+  vertical-align: middle;
+  width: 10px;
+}
+
+.legend-swatch.paid,
+.bar.paid {
+  background: var(--accent);
+}
+
+.legend-swatch.share,
+.bar.share {
+  background: #f97316;
+}
+
+.person-bars {
+  display: grid;
+  gap: 16px;
+  margin-top: 14px !important;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.person-head {
+  align-items: center;
+  display: grid;
+  gap: 10px;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  margin-bottom: 6px;
+}
+
+.person-pct {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.bar-row {
+  align-items: center;
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr) 140px;
+  margin-top: 4px;
+}
+
+.bar {
+  border-radius: 999px;
+  display: block;
+  height: 8px;
+  min-width: 2px;
+}
+
+.bar-label {
+  color: var(--muted);
+  font-size: 0.8rem;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.day-list {
+  border-top: 1px solid var(--line);
+  display: grid;
+  margin-top: 12px;
+}
+
+.day-list details {
+  border-bottom: 1px solid var(--line);
+}
+
+.day-list summary {
+  align-items: center;
+  cursor: pointer;
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  padding: 10px 2px;
+}
+
+.day-count {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.day-list ul {
+  display: grid;
+  gap: 6px;
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0 4px;
+}
+
+.day-list li {
+  display: flex;
+  font-size: 0.88rem;
+  gap: 10px;
+  justify-content: space-between;
+}
+
+.day-list em {
+  color: var(--muted);
+  font-style: normal;
+}
+
 /* ---------- Trip notes (Keep-style) ---------- */
 
 .trip-layout:has(+ .notes-board) {
@@ -1465,6 +1637,23 @@ details.settled .link-button {
   justify-content: flex-start;
   min-height: 32px;
   padding: 0 2px;
+}
+
+.note-counter {
+  color: var(--muted);
+  font-size: 0.76rem;
+  justify-self: end;
+  margin-left: auto;
+}
+
+.note-counter.full {
+  color: var(--danger);
+  font-weight: 700;
+}
+
+.note-checklist li.list-foot {
+  display: flex;
+  grid-template-columns: none;
 }
 
 .note-dialog {
@@ -1903,6 +2092,7 @@ details.settled .link-button {
 
 @media (max-width: 900px) {
   .hub-tiles,
+  .spending-layout,
   .trip-layout {
     grid-template-columns: 1fr;
   }

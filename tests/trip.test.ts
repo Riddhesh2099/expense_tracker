@@ -14,6 +14,82 @@ import {
   wrapTripKey,
 } from "../src/tripCrypto.ts";
 import { convert, rateOf, type Rates } from "../src/currency.ts";
+import { inCurrency, spendingByDay, spendingByPerson, tripExpensesToCsv, type TripExpense } from "../src/tripReport.ts";
+import { NOTE_LIMITS, noteProblem, toBody, toItems } from "../src/notes.ts";
+import { seal as sealForSize } from "../src/tripCrypto.ts";
+
+const fx: Rates = { base: "USD", rates: { USD: 1, INR: 92, EUR: 0.92 }, updated: 0, fetched: 0 };
+const people = [
+  { id: "a", name: "Asha" },
+  { id: "b", name: "Ben" },
+];
+const exp = (over: Partial<TripExpense>): TripExpense => ({
+  title: "Dinner",
+  amount: 100,
+  currency: "INR",
+  base: "INR",
+  rate: 1,
+  paidBy: "a",
+  shares: { a: 50, b: 50 },
+  date: "2027-01-10",
+  ...over,
+});
+
+test("inCurrency keeps base shares, converts when the preferred currency changed, null without a rate", () => {
+  assert.deepEqual(inCurrency(exp({}), "INR", null), { amount: 100, shares: { a: 50, b: 50 } });
+  assert.deepEqual(inCurrency(exp({ base: "EUR", shares: { a: 4.6, b: 4.6 } }), "INR", fx), { amount: 920, shares: { a: 460, b: 460 } });
+  assert.equal(inCurrency(exp({ base: "XYZ" }), "INR", fx), null);
+});
+
+test("spendingByPerson: paid vs share, and counts what couldn't convert", () => {
+  const { rows, unconverted } = spendingByPerson(
+    people,
+    [exp({}), exp({ paidBy: "b", amount: 30, shares: { b: 30 } }), exp({ base: "XYZ" })],
+    "INR",
+    fx,
+  );
+  assert.deepEqual(rows, [
+    { id: "b", name: "Ben", paid: 30, share: 80 },
+    { id: "a", name: "Asha", paid: 100, share: 50 },
+  ]);
+  assert.equal(unconverted, 1);
+});
+
+test("spendingByDay groups by date, oldest first, with totals", () => {
+  const days = spendingByDay([exp({ date: "2027-01-11" }), exp({ amount: 40, shares: { a: 40 } }), exp({})], "INR", fx);
+  assert.deepEqual(days.map((d) => [d.date, d.total, d.items.length]), [["2027-01-10", 140, 2], ["2027-01-11", 100, 1]]);
+});
+
+test("tripExpensesToCsv: original + converted amounts, names, safe cells", () => {
+  const csv = tripExpensesToCsv([exp({ title: "=SUM(A1)", currency: "USD", amount: 1.09, rate: 92, shares: { a: 50.14, b: 50.14 } })], people, "INR", fx);
+  const [header, row] = csv.split("\r\n");
+  assert.ok(header.startsWith("﻿Date,Title,Paid by,Amount,Currency"));
+  assert.equal(row, "2027-01-10,'=SUM(A1),Asha,1.09,USD,92,INR,100.28,Asha; Ben");
+});
+
+test("note limits: conversions trim to the limits; noteProblem flags oversize notes", () => {
+  const many = Array.from({ length: 80 }, (_, i) => `item ${i} ${"x".repeat(300)}`).join("\n");
+  const items = toItems(many);
+  assert.equal(items.length, NOTE_LIMITS.items);
+  assert.ok(items.every((i) => i.text.length <= NOTE_LIMITS.itemText));
+  assert.ok(toBody(items).length <= NOTE_LIMITS.body);
+  assert.equal(noteProblem({ title: "ok", body: "ok", items: null }), null);
+  assert.match(noteProblem({ title: "t".repeat(101), body: "", items: null }) ?? "", /Title/);
+  assert.match(noteProblem({ title: "", body: "b".repeat(5001), items: null }) ?? "", /5,000/);
+});
+
+test("the largest note the editor allows still fits the 100k-char rules cap once sealed", async () => {
+  const worst = "\u0001".repeat(NOTE_LIMITS.itemText); // control chars JSON-escape to 6 bytes each
+  const note = {
+    title: "\u0001".repeat(NOTE_LIMITS.title),
+    body: "",
+    items: Array.from({ length: NOTE_LIMITS.items }, (_, i) => ({ id: `id${String(i).padStart(6, "0")}`, text: worst, done: true })),
+    color: "purple",
+    pinned: true,
+  };
+  const sealed = await sealForSize(await newTripKey(), note);
+  assert.ok(sealed.c.length < 100_000, `sealed size ${sealed.c.length}`);
+});
 
 test("trip key round-trips through the code; a wrong code is rejected", async () => {
   const code = newTripCode();
