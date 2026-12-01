@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, type ReactNode, useEffect, useId, useMemo, useState } from "react";
 import type { User } from "firebase/auth";
 import {
   ArrowRightLeft,
@@ -1092,6 +1092,10 @@ function LinksCard({
       <div className="panel-title">
         <Images size={18} />
         <h2>Photos &amp; links</h2>
+        <InfoTip label="How links are stored">
+          Links are saved end-to-end encrypted: only people in this trip can read them, not us. We never open or read
+          your photos, only the link you paste. Remove a link, or delete the trip, and it's deleted from our database.
+        </InfoTip>
       </div>
       <div className="linktree">
         {links.map((link) => {
@@ -1120,6 +1124,31 @@ function LinksCard({
         </button>
       </form>
     </section>
+  );
+}
+
+/** "?" button with a short explanation: hover (mouse), tap (touch) or focus (keyboard) shows it; Escape hides. */
+function InfoTip({ label, children }: { label: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return (
+    <span className={`info-tip ${open ? "open" : ""}`} onMouseLeave={() => setOpen(false)}>
+      <button
+        type="button"
+        className="info-tip-button"
+        aria-label={label}
+        aria-describedby={id}
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        onBlur={() => setOpen(false)}
+        onKeyDown={(e) => e.key === "Escape" && setOpen(false)}
+      >
+        ?
+      </button>
+      <span role="tooltip" id={id} className="info-tip-text">
+        {children}
+      </span>
+    </span>
   );
 }
 
