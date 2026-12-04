@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { CheckSquare, NotebookPen, Pin, PinOff, Plus, Trash2, X } from "lucide-react";
 import { type ChecklistItem, newItemId, NOTE_LIMITS, noteProblem, toBody, toItems } from "./notes";
+import { confirmDialog } from "./dialogs";
 
 export type TripNote = {
   title: string;
@@ -67,7 +68,7 @@ export function NotesBoard({
             if (next) await onSave(open.id, next);
           }}
           onRemove={async () => {
-            if (!window.confirm("Delete this note for everyone?")) return;
+            if (!(await confirmDialog({ title: "Delete this note?", body: "It's removed for everyone in the trip.", confirmLabel: "Delete", danger: true }))) return;
             setOpenId(null);
             await onRemove(open.id);
           }}

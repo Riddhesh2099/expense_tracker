@@ -21,6 +21,7 @@ import { ArrowRightLeft, Check, Plus, Trash2, Users } from "lucide-react";
 import { db } from "./firebase";
 import { formatInputDate } from "./lib";
 import { balances, computeShares, CURRENCIES, formatCurrency, parseMoney, simplify, type Member, type SplitMode } from "./split";
+import { confirmDialog } from "./dialogs";
 import type { Category } from "./types";
 
 type Group = {
@@ -220,7 +221,8 @@ function GroupView({ user, groupId, categories }: { user: User; groupId: string;
   }
 
   async function settle(from: string, to: string, amount: number) {
-    if (settling || !window.confirm(`Record that ${name(from)} paid ${name(to)} ${money(amount)}?`)) return;
+    if (settling) return;
+    if (!(await confirmDialog({ title: "Record this payment?", body: `${name(from)} paid ${name(to)} ${money(amount)}.`, confirmLabel: "Record payment" }))) return;
     setSettling(true);
     await run(
       () =>
@@ -237,7 +239,7 @@ function GroupView({ user, groupId, categories }: { user: User; groupId: string;
   }
 
   async function removeExpense(expense: SplitExpense) {
-    if (!window.confirm(`Delete "${expense.title}"?`)) return;
+    if (!(await confirmDialog({ title: `Delete "${expense.title}"?`, confirmLabel: "Delete", danger: true }))) return;
     await run(async () => {
       const batch = writeBatch(db!);
       batch.delete(doc(ref, "expenses", expense.id));
@@ -247,7 +249,15 @@ function GroupView({ user, groupId, categories }: { user: User; groupId: string;
   }
 
   async function deleteGroup() {
-    if (!window.confirm(`Delete the group "${g.name}" and all its expenses? Your personal expense entries stay.`)) return;
+    if (
+      !(await confirmDialog({
+        title: `Delete the group "${g.name}"?`,
+        body: "All its expenses and settlements are deleted. Your personal expense entries stay.",
+        confirmLabel: "Delete group",
+        danger: true,
+      }))
+    )
+      return;
     await run(async () => {
       // ponytail: one batch caps at 500 writes; chunk it if a group ever gets that big.
       const batch = writeBatch(db!);
@@ -391,7 +401,10 @@ function GroupView({ user, groupId, categories }: { user: User; groupId: string;
                   <strong>{money(s.amount)}</strong>
                   <button
                     className="icon-only"
-                    onClick={() => window.confirm("Delete this settlement?") && run(() => deleteDoc(doc(ref, "settlements", s.id)), "Could not delete.")}
+                    onClick={async () =>
+                      (await confirmDialog({ title: "Delete this settlement?", confirmLabel: "Delete", danger: true })) &&
+                      run(() => deleteDoc(doc(ref, "settlements", s.id)), "Could not delete.")
+                    }
                     aria-label="Delete settlement"
                   >
                     <Trash2 size={18} />

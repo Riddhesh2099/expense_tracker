@@ -1,4 +1,4 @@
-import { FormEvent, type ReactNode, useEffect, useId, useMemo, useState } from "react";
+import { type CSSProperties, FormEvent, lazy, type PointerEvent as ReactPointerEvent, type ReactNode, Suspense, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { User } from "firebase/auth";
 import {
   ArrowRightLeft,
@@ -37,8 +37,12 @@ import { formatInputDate } from "./lib";
 import { balances, computeShares, formatCurrency, parseMoney, simplify } from "./split";
 import { cachedRates, COMMON_CURRENCIES, convert, fetchRates, RATES_SOURCE, rateOf, type Rates } from "./currency";
 import { NotesBoard, type TripNote } from "./TripNotes";
+import { confirmDialog } from "./dialogs";
 import { inCurrency, type Person, type TripExpense, tripExpensesToCsv } from "./tripReport";
-import { SpendingCard, TripSpending } from "./TripSpending";
+import { SpendingCard } from "./TripSpendingCard";
+
+// The Spending view is the only part of a trip that charts, so it (and the chart library) loads on demand.
+const TripSpending = lazy(() => import("./TripSpending"));
 import {
   lookupId,
   newTripCode,
@@ -405,7 +409,7 @@ function TripCard({ tripId, uid }: { tripId: string; uid: string }) {
   }, [tripId, code]);
 
   async function forget() {
-    if (!db || !window.confirm("Remove this trip from your list?")) return;
+    if (!db || !(await confirmDialog({ title: "Remove this trip from your list?", confirmLabel: "Remove", danger: true }))) return;
     await deleteDoc(doc(db, "users", uid, "trips", tripId));
     rememberCode(tripId, null);
   }
@@ -505,7 +509,7 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
   }
 
   async function removePhoto() {
-    if (!db || !window.confirm("Remove the cover photo for everyone?")) return;
+    if (!db || !(await confirmDialog({ title: "Remove the cover photo?", body: "It's removed for everyone in the trip.", confirmLabel: "Remove", danger: true }))) return;
     const batch = writeBatch(db);
     batch.delete(doc(db, "trips", tripId, "media", "banner"));
     batch.delete(doc(db, "trips", tripId, "media", "icon"));
@@ -614,15 +618,23 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
 
   if (params.get("view") === "spending") {
     return (
-      <TripSpending
-        tripId={tripId}
-        tripName={meta?.name ?? ""}
-        people={people}
-        expenses={expenses}
-        currency={currency}
-        rates={rates}
-        onExport={exportCsv}
-      />
+      <Suspense
+        fallback={
+          <div className="centered" role="status">
+            Loading spending…
+          </div>
+        }
+      >
+        <TripSpending
+          tripId={tripId}
+          tripName={meta?.name ?? ""}
+          people={people}
+          expenses={expenses}
+          currency={currency}
+          rates={rates}
+          onExport={exportCsv}
+        />
+      </Suspense>
     );
   }
 
@@ -926,7 +938,10 @@ function TripSplit({
                   <div className="row-actions">
                     <button
                       className="icon-only ghost danger"
-                      onClick={() => window.confirm(`Delete "${e.title}" for everyone?`) && onRemove("expenses", e.id)}
+                      onClick={async () =>
+                        (await confirmDialog({ title: `Delete "${e.title}"?`, body: "It's removed for everyone in the trip.", confirmLabel: "Delete", danger: true })) &&
+                        onRemove("expenses", e.id)
+                      }
                       aria-label={`Delete ${e.title}`}
                     >
                       <Trash2 size={16} />
@@ -1172,24 +1187,70 @@ function LinksCard({
 }
 
 /** "?" button with a short explanation: hover (mouse), tap (touch) or focus (keyboard) shows it; Escape hides. */
+// popover="hint" is unsupported in Safari: there the browser reports "manual", which a click-opened toggletip would
+// never close. Switch it to "auto" in beforetoggle (the browser reads the type after that event).
+const HINT_SUPPORTED = (() => {
+  const probe = document.createElement("div");
+  probe.setAttribute("popover", "hint");
+  return probe.popover === "hint";
+})();
+
+/**
+ * "?" toggletip (Modern Web Guidance: interest-triggered-tooltips, toggletip pattern). Click / tap / Enter opens it via
+ * popovertarget; mouse hover opens it too. The native popover gives light dismiss, Esc and top-layer rendering.
+ */
 function InfoTip({ label, children }: { label: string; children: ReactNode }) {
+  const id = `tip-${useId().replace(/[^\w-]/g, "")}`;
+  const tipRef = useRef<HTMLSpanElement>(null);
   const [open, setOpen] = useState(false);
-  const id = useId();
+
+  useEffect(() => {
+    const tip = tipRef.current;
+    if (!tip) return;
+    const before = (e: Event) => {
+      if (!HINT_SUPPORTED && (e as ToggleEvent).newState === "open") tip.popover = "auto";
+    };
+    const toggle = (e: Event) => setOpen((e as ToggleEvent).newState === "open"); // aria-expanded follows the popover
+    tip.addEventListener("beforetoggle", before);
+    tip.addEventListener("toggle", toggle);
+    return () => {
+      tip.removeEventListener("beforetoggle", before);
+      tip.removeEventListener("toggle", toggle);
+    };
+  }, []);
+
+  // Mouse only: touch and keyboard use the button. Leaving the trigger *and* the tip (a DOM child) hides it, so the
+  // pointer can move onto the text (WCAG 1.4.13 hoverable).
+  const show = (e: ReactPointerEvent) => {
+    if (e.pointerType === "mouse" && !tipRef.current?.matches(":popover-open")) tipRef.current?.showPopover?.();
+  };
+  const hide = (e: ReactPointerEvent) => {
+    if (e.pointerType === "mouse" && tipRef.current?.matches(":popover-open")) tipRef.current?.hidePopover?.();
+  };
+
+  // Explicit, per-instance anchor pair: the implicit popovertarget anchor isn't applied in every browser yet.
+  const anchor = `--${id}`;
+
   return (
-    <span className={`info-tip ${open ? "open" : ""}`} onMouseLeave={() => setOpen(false)}>
+    <span className="info-tip" onPointerEnter={show} onPointerLeave={hide}>
       <button
         type="button"
         className="info-tip-button"
         aria-label={label}
-        aria-describedby={id}
         aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        onBlur={() => setOpen(false)}
-        onKeyDown={(e) => e.key === "Escape" && setOpen(false)}
+        style={{ anchorName: anchor } as CSSProperties}
+        {...({ popovertarget: id, popovertargetaction: "show" } as Record<string, string>)}
       >
         ?
       </button>
-      <span role="tooltip" id={id} className="info-tip-text">
+      <span
+        ref={tipRef}
+        id={id}
+        role="tooltip"
+        className="info-tip-text"
+        style={{ positionAnchor: anchor } as CSSProperties}
+        {...({ popover: "hint" } as Record<string, string>)}
+      >
         {children}
       </span>
     </span>
@@ -1266,7 +1327,7 @@ function TripDanger({ user, tripId, code, isOwner }: { user: User; tripId: strin
   const [busy, setBusy] = useState(false);
 
   async function leave() {
-    if (!db || !window.confirm("Leave this trip? You can rejoin with the code.")) return;
+    if (!db || !(await confirmDialog({ title: "Leave this trip?", body: "You can rejoin with the code.", confirmLabel: "Leave trip", danger: true }))) return;
     setBusy(true);
     const batch = writeBatch(db);
     batch.delete(doc(db, "trips", tripId, "members", user.uid));
@@ -1277,7 +1338,13 @@ function TripDanger({ user, tripId, code, isOwner }: { user: User; tripId: strin
   }
 
   async function destroy() {
-    if (!db || !window.confirm("Delete this trip and everything in it, for everyone? This can't be undone.")) return;
+    const sure = await confirmDialog({
+      title: "Delete this trip?",
+      body: "Everything in it is deleted for everyone. This can't be undone.",
+      confirmLabel: "Delete trip",
+      danger: true,
+    });
+    if (!db || !sure) return;
     setBusy(true);
     // ponytail: one batch caps at 500 writes; chunk it if a trip ever holds more items than that.
     const batch = writeBatch(db);

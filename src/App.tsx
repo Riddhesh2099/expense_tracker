@@ -1,4 +1,4 @@
-import { type CSSProperties, FormEvent, type ReactNode, useEffect, useMemo, useState } from "react";
+import { type CSSProperties, FormEvent, lazy, type ReactNode, Suspense, useEffect, useMemo, useState } from "react";
 import {
   addDoc,
   collection,
@@ -47,23 +47,20 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { auth, db, hasFirebaseConfig, missingFirebaseConfig } from "./firebase";
 import {
   budgetStatus,
   dayLabel,
   expensesToCsv,
-  formatCompactMoney,
   formatInputDate,
   formatMoney,
   groupByDay,
   isSameMonth,
   monthlyTotals,
 } from "./lib";
-import { SplitApp } from "./SplitPage";
 import { enterGuestPreview, exitGuestPreview, isGuest } from "./store";
-import { TripsApp } from "./TripPage";
 import { normalizeCode, pendingTripCode, setPendingTripCode } from "./tripCrypto";
+import { confirmDialog, promptDialog } from "./dialogs";
 import type { Category, DateRange, Expense, SortKey } from "./types";
 
 const defaultCategories = [
@@ -77,17 +74,20 @@ const defaultCategories = [
   ["Other", "#64748b"],
 ] as const;
 
-// SVG attributes can't read CSS variables, so charts use mid-tones that read on both themes.
-const CHART_ACCENT = "#3b82f6";
-const CHART_MUTED = "#94a3b8";
-const CHART_TICK = { fill: CHART_MUTED, fontSize: 12 };
-const TOOLTIP_STYLE = {
-  background: "var(--surface)",
-  border: "1px solid var(--border)",
-  borderRadius: 8,
-  color: "var(--text)",
-  fontSize: 13,
-};
+const UNCATEGORIZED_COLOR = "#94a3b8";
+
+// Code-split (Modern Web Guidance: performance): sign-in and the hub don't download the charts, Split or Trips.
+const ExpenseCharts = lazy(() => import("./ExpenseCharts"));
+const SplitApp = lazy(() => import("./SplitPage").then((m) => ({ default: m.SplitApp })));
+const TripsApp = lazy(() => import("./TripPage").then((m) => ({ default: m.TripsApp })));
+
+function PageLoading() {
+  return (
+    <div className="centered" role="status">
+      Loading…
+    </div>
+  );
+}
 
 function toDate(value: unknown) {
   if (value instanceof Timestamp) return value.toDate();
@@ -271,15 +271,20 @@ export function App() {
   if (path === "/cli-login") {
     return <CliLogin user={user} />;
   }
-  if (path === "/trip" || path === "/trips" || path === "/join" || (path === "/" && pendingTripCode())) {
-    return <TripsApp user={user} />;
-  }
-  if (tripOnly) {
-    // A trip-code guest has no personal space; everything else leads back to their trips.
-    return <TripsApp user={user} />;
+  // A trip-code guest has no personal space; everything else leads back to their trips.
+  if (tripOnly || path === "/trip" || path === "/trips" || path === "/join" || (path === "/" && pendingTripCode())) {
+    return (
+      <Suspense fallback={<PageLoading />}>
+        <TripsApp user={user} />
+      </Suspense>
+    );
   }
   if (path === "/split") {
-    return <SplitApp user={user} categories={categories} />;
+    return (
+      <Suspense fallback={<PageLoading />}>
+        <SplitApp user={user} categories={categories} />
+      </Suspense>
+    );
   }
   if (path !== "/expenses") {
     return <Hub user={user} monthTotal={monthTotal} />;
@@ -363,31 +368,49 @@ export function App() {
         </div>
       </section>
 
-      <section className="toolbar">
+      {/* <search> landmark for the filters; labels are visually hidden to keep the bar compact, but every control has one. */}
+      <search className="toolbar">
         <label className="search-field">
-          <Search size={18} />
-          <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search expenses" />
+          <span className="visually-hidden">Search expenses</span>
+          <Search size={18} aria-hidden="true" />
+          <input
+            type="search"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search expenses"
+            autoCorrect="off"
+            spellCheck={false}
+          />
         </label>
-        <select value={dateRange} onChange={(event) => setDateRange(event.target.value as DateRange)}>
-          <option value="month">This month</option>
-          <option value="year">This year</option>
-          <option value="all">All time</option>
-        </select>
-        <select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}>
-          <option value="all">All categories</option>
-          {categories.map((category) => (
-            <option key={category.id} value={category.id}>
-              {category.name}
-            </option>
-          ))}
-        </select>
-        <select value={sortKey} onChange={(event) => setSortKey(event.target.value as SortKey)}>
-          <option value="date-desc">Newest first</option>
-          <option value="date-asc">Oldest first</option>
-          <option value="amount-desc">Amount high to low</option>
-          <option value="amount-asc">Amount low to high</option>
-          <option value="title">Title A-Z</option>
-        </select>
+        <label>
+          <span className="visually-hidden">Date range</span>
+          <select value={dateRange} onChange={(event) => setDateRange(event.target.value as DateRange)}>
+            <option value="month">This month</option>
+            <option value="year">This year</option>
+            <option value="all">All time</option>
+          </select>
+        </label>
+        <label>
+          <span className="visually-hidden">Category</span>
+          <select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}>
+            <option value="all">All categories</option>
+            {categories.map((category) => (
+              <option key={category.id} value={category.id}>
+                {category.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span className="visually-hidden">Sort by</span>
+          <select value={sortKey} onChange={(event) => setSortKey(event.target.value as SortKey)}>
+            <option value="date-desc">Newest first</option>
+            <option value="date-asc">Oldest first</option>
+            <option value="amount-desc">Amount high to low</option>
+            <option value="amount-asc">Amount low to high</option>
+            <option value="title">Title A-Z</option>
+          </select>
+        </label>
         <button
           className="ghost"
           onClick={() => downloadCsv(filteredExpenses, categoryById)}
@@ -397,80 +420,25 @@ export function App() {
           <Download size={18} />
           CSV
         </button>
-      </section>
+      </search>
 
-      <section className="charts">
-        <ChartPanel title="Monthly spend" note="All categories">
-          {monthlyChart.length ? (
-            <ResponsiveContainer width="100%" height={240}>
-              <BarChart data={monthlyChart} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
-                <CartesianGrid vertical={false} stroke={CHART_MUTED} strokeOpacity={0.2} />
-                <XAxis dataKey="month" tick={CHART_TICK} tickLine={false} axisLine={false} interval="preserveStartEnd" />
-                <YAxis tickFormatter={formatCompactMoney} tick={CHART_TICK} tickLine={false} axisLine={false} width={52} />
-                <Tooltip
-                  cursor={{ fill: CHART_MUTED, fillOpacity: 0.12 }}
-                  contentStyle={TOOLTIP_STYLE}
-                  formatter={(value) => [formatMoney(Number(value)), "Spent"]}
-                />
-                <Bar dataKey="amount" radius={[6, 6, 0, 0]} maxBarSize={36}>
-                  {monthlyChart.map((entry) => (
-                    <Cell
-                      key={entry.month}
-                      fill={CHART_ACCENT}
-                      fillOpacity={entry.month === currentMonthLabel ? 1 : 0.6}
-                    />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          ) : (
-            <EmptyState text="Add an expense to see your monthly spend." />
-          )}
-        </ChartPanel>
-
-        <ChartPanel title="Where it went" note={shownLabel}>
-          {categoryChart.length ? (
-            <div className="donut-layout">
-              <div className="donut">
-                <ResponsiveContainer width="100%" height={180}>
-                  <PieChart>
-                    <Pie
-                      data={categoryChart}
-                      dataKey="value"
-                      nameKey="name"
-                      innerRadius={58}
-                      outerRadius={84}
-                      paddingAngle={categoryChart.length > 1 ? 2 : 0}
-                      stroke="none"
-                    >
-                      {categoryChart.map((entry) => (
-                        <Cell key={entry.name} fill={entry.color} />
-                      ))}
-                    </Pie>
-                    <Tooltip contentStyle={TOOLTIP_STYLE} formatter={(value) => formatMoney(Number(value))} />
-                  </PieChart>
-                </ResponsiveContainer>
-                <div className="donut-center">
-                  <span>Total</span>
-                  <strong>{formatCompactMoney(total)}</strong>
-                </div>
-              </div>
-              <ul className="legend-list">
-                {categoryChart.map((entry) => (
-                  <li key={entry.name}>
-                    <span className="dot" style={{ backgroundColor: entry.color }} />
-                    <span className="legend-name">{entry.name}</span>
-                    <span className="legend-pct">{Math.round((entry.value / total) * 100)}%</span>
-                    <strong>{formatMoney(entry.value)}</strong>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : (
-            <EmptyState text="No spend in this view yet." />
-          )}
-        </ChartPanel>
-      </section>
+      <Suspense
+        fallback={
+          // Same panels and heights as the charts, so nothing shifts when they arrive (CLS).
+          <section className="charts" aria-busy="true">
+            <ChartPanel title="Monthly spend" note="All categories" />
+            <ChartPanel title="Where it went" note={shownLabel} />
+          </section>
+        }
+      >
+        <ExpenseCharts
+          monthly={monthlyChart}
+          currentMonthLabel={currentMonthLabel}
+          byCategory={categoryChart}
+          total={total}
+          shownLabel={shownLabel}
+        />
+      </Suspense>
 
       <ExpenseList
         expenses={filteredExpenses}
@@ -560,15 +528,30 @@ function AuthScreen() {
         <BarChart3 size={32} />
         <h1>Ridventure</h1>
         <p>Your travel toolkit: everyday expenses, shared splits and encrypted trip spaces. Sign in from any phone or browser.</p>
-        <input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="Email" required />
-        <input
-          type="password"
-          value={password}
-          onChange={(event) => setPassword(event.target.value)}
-          placeholder="Password"
-          minLength={6}
-          required
-        />
+        <label className="field-label">
+          Email
+          <input
+            type="email"
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            autoComplete="username"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            required
+          />
+        </label>
+        <label className="field-label">
+          Password{mode === "signup" ? " (6+ characters)" : ""}
+          <input
+            type="password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            autoComplete={mode === "signup" ? "new-password" : "current-password"}
+            minLength={6}
+            required
+          />
+        </label>
         {error && <p className="error">{error}</p>}
         <button className="google-button" type="button" onClick={signInWithGoogle} disabled={busy}>
           <span aria-hidden="true">G</span>
@@ -743,27 +726,49 @@ function ExpenseForm({
         {editing ? <Pencil size={20} /> : <Plus size={20} />}
         <h2>{editing ? "Edit expense" : "Add expense"}</h2>
       </div>
+      {/* Visible labels above each control (placeholders alone vanish while typing). */}
       <div className="field-grid">
-        <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Title" required />
-        <input value={merchant} onChange={(event) => setMerchant(event.target.value)} placeholder="Merchant" />
-        <input value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="Amount (₹)" inputMode="decimal" required />
-        <input type="date" value={expenseDate} onChange={(event) => setExpenseDate(event.target.value)} required />
-        <select value={categoryId} onChange={(event) => setPickedCategoryId(event.target.value)} required>
-          {categories.map((category) => (
-            <option key={category.id} value={category.id}>
-              {category.name}
-            </option>
-          ))}
-        </select>
-        <select value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)}>
-          <option>Card</option>
-          <option>Cash</option>
-          <option>UPI</option>
-          <option>Bank transfer</option>
-          <option>Other</option>
-        </select>
+        <label className="field-label">
+          Title
+          <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Lunch" required enterKeyHint="next" />
+        </label>
+        <label className="field-label">
+          Merchant
+          <input value={merchant} onChange={(event) => setMerchant(event.target.value)} placeholder="Truffles" enterKeyHint="next" />
+        </label>
+        <label className="field-label">
+          Amount (₹)
+          <input value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="450" inputMode="decimal" required />
+        </label>
+        <label className="field-label">
+          Date
+          <input type="date" value={expenseDate} onChange={(event) => setExpenseDate(event.target.value)} required />
+        </label>
+        <label className="field-label">
+          Category
+          <select value={categoryId} onChange={(event) => setPickedCategoryId(event.target.value)} required>
+            {categories.map((category) => (
+              <option key={category.id} value={category.id}>
+                {category.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field-label">
+          Paid with
+          <select value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)}>
+            <option>Card</option>
+            <option>Cash</option>
+            <option>UPI</option>
+            <option>Bank transfer</option>
+            <option>Other</option>
+          </select>
+        </label>
       </div>
-      <textarea value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Notes" rows={3} />
+      <label className="field-label">
+        Notes
+        <textarea value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Optional" rows={3} />
+      </label>
       {error && <p className="error">{error}</p>}
       <div className="form-actions">
         <button disabled={busy || !categories.length}>
@@ -820,8 +825,8 @@ function CategoryManager({
     }
   }
 
-  function rename(category: Category) {
-    const next = window.prompt("Rename category", category.name)?.trim();
+  async function rename(category: Category) {
+    const next = await promptDialog({ title: "Rename category", label: "Category name", value: category.name, confirmLabel: "Rename", maxLength: 40 });
     if (next && next !== category.name) update(category, { name: next });
   }
 
@@ -843,10 +848,8 @@ function CategoryManager({
       return;
     }
     const used = expenses.filter((expense) => expense.categoryId === category.id);
-    const message = used.length
-      ? `Delete "${category.name}"? Its ${used.length} expense(s) will move to "${fallback.name}".`
-      : `Delete "${category.name}"?`;
-    if (!window.confirm(message)) return;
+    const body = used.length ? `Its ${used.length} expense(s) will move to "${fallback.name}".` : undefined;
+    if (!(await confirmDialog({ title: `Delete "${category.name}"?`, body, confirmLabel: "Delete", danger: true }))) return;
     setError("");
     try {
       // ponytail: one batch caps at 500 writes; chunk it if a category ever holds more expenses than that.
@@ -870,7 +873,10 @@ function CategoryManager({
         <span className="summary-count">{categories.length}</span>
       </summary>
       <form className="category-form" onSubmit={submit}>
-        <input value={name} onChange={(event) => setName(event.target.value)} placeholder="New category" required />
+        <label>
+          <span className="visually-hidden">New category name</span>
+          <input value={name} onChange={(event) => setName(event.target.value)} placeholder="New category" required />
+        </label>
         <input className="color-input" type="color" value={color} onChange={(event) => setColor(event.target.value)} aria-label="Category color" />
         <button>Add</button>
       </form>
@@ -918,7 +924,7 @@ function ExpenseList({
 }) {
   async function removeExpense(expense: Expense) {
     if (!db) return;
-    if (!window.confirm(`Delete "${expense.title}"? This cannot be undone.`)) return;
+    if (!(await confirmDialog({ title: `Delete "${expense.title}"?`, body: "This cannot be undone.", confirmLabel: "Delete", danger: true }))) return;
     await deleteDoc(doc(db, "users", userId, "expenses", expense.id));
   }
 
@@ -932,7 +938,7 @@ function ExpenseList({
     if (!grouped) meta.push(dayLabel(expense.expenseDate));
     return (
       <li className="txn-row" key={expense.id}>
-        <span className="cat-badge" style={{ "--cat": category?.color ?? CHART_MUTED } as CSSProperties} aria-hidden="true">
+        <span className="cat-badge" style={{ "--cat": category?.color ?? UNCATEGORIZED_COLOR } as CSSProperties} aria-hidden="true">
           {(category?.name ?? "?").charAt(0)}
         </span>
         <div className="expense-main">
@@ -991,7 +997,7 @@ function Metric({ label, value, hint, icon }: { label: string; value: string; hi
   );
 }
 
-function ChartPanel({ title, note, children }: { title: string; note: string; children: ReactNode }) {
+function ChartPanel({ title, note, children }: { title: string; note: string; children?: ReactNode }) {
   return (
     <section className="panel chart-panel">
       <div className="chart-head">
@@ -1034,9 +1040,14 @@ function TopbarActions() {
       {isGuest ? (
         <button
           className="icon-text ghost"
-          onClick={() => {
-            if (!window.confirm("Leave the preview? This deletes the preview data from this browser.")) return;
-            exitGuestPreview(true);
+          onClick={async () => {
+            const leave = await confirmDialog({
+              title: "Leave the preview?",
+              body: "This deletes the preview data from this browser.",
+              confirmLabel: "Leave and delete",
+              danger: true,
+            });
+            if (leave) exitGuestPreview(true);
           }}
         >
           <LogOut size={18} />
