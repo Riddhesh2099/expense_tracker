@@ -1135,6 +1135,77 @@ textarea:focus-visible {
   opacity: 0.85;
 }
 
+/* Default cover when there's no photo but a destination: the sky there, now. Phase sets the colours, sky tints them. */
+.trip-hero.weather-cover {
+  --sky-tint: transparent;
+  background: linear-gradient(var(--sky-tint), var(--sky-tint)), var(--phase-grad);
+  min-height: 200px;
+}
+.trip-hero.phase-dawn { --phase-grad: linear-gradient(160deg, #fb923c 0%, #f472b6 45%, #6366f1 100%); }
+.trip-hero.phase-day { --phase-grad: linear-gradient(160deg, #38bdf8 0%, #0ea5e9 45%, #2563eb 100%); }
+.trip-hero.phase-dusk { --phase-grad: linear-gradient(160deg, #f59e0b 0%, #e11d48 50%, #581c87 100%); }
+.trip-hero.phase-night { --phase-grad: linear-gradient(160deg, #1e1b4b 0%, #312e81 55%, #0f172a 100%); }
+.trip-hero.sky-cloudy { --sky-tint: rgba(100, 116, 139, 0.35); }
+.trip-hero.sky-fog { --sky-tint: rgba(203, 213, 225, 0.4); }
+.trip-hero.sky-rain { --sky-tint: rgba(51, 65, 85, 0.45); }
+.trip-hero.sky-snow { --sky-tint: rgba(226, 232, 240, 0.35); }
+.trip-hero.sky-storm { --sky-tint: rgba(30, 41, 59, 0.6); }
+
+.weather-widget {
+  display: grid;
+  gap: 4px;
+  margin-top: 14px;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.3);
+}
+.weather-widget .weather-time strong {
+  font-size: 1.9rem;
+  font-variant-numeric: tabular-nums;
+  margin-right: 4px;
+}
+.weather-now {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.weather-now strong {
+  font-size: 1.25rem;
+}
+.weather-source {
+  color: inherit;
+  font-size: 0.72rem;
+  opacity: 0.7;
+}
+.weather-widget.compact {
+  background: rgba(15, 23, 42, 0.45);
+  border-radius: 14px;
+  display: inline-flex;
+  flex-wrap: wrap;
+  font-size: 0.85rem;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 5px 12px;
+}
+.weather-widget.compact .weather-time strong,
+.weather-widget.compact .weather-now strong {
+  font-size: inherit;
+}
+
+.place-edit summary {
+  cursor: pointer;
+  font-size: 0.85rem;
+  opacity: 0.9;
+  text-align: right;
+}
+.place-edit[open] {
+  background: rgba(15, 23, 42, 0.35);
+  border-radius: 12px;
+  padding: 8px 10px;
+}
+.place-edit .place-picker {
+  margin-top: 6px;
+}
+
 .trip-hero .field-label {
   color: rgba(255, 255, 255, 0.9);
   min-width: 180px;

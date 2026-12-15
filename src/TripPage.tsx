@@ -37,6 +37,8 @@ import { formatInputDate } from "./lib";
 import { balances, computeShares, formatCurrency, parseMoney, simplify } from "./split";
 import { cachedRates, COMMON_CURRENCIES, convert, fetchRates, RATES_SOURCE, rateOf, type Rates } from "./currency";
 import { NotesBoard, type TripNote } from "./TripNotes";
+import { PlacePicker, useTripWeather, WeatherWidget } from "./TripWeather";
+import type { Place } from "./weather";
 import { confirmDialog } from "./dialogs";
 import { inCurrency, type Person, type TripExpense, tripExpensesToCsv } from "./tripReport";
 import { SpendingCard } from "./TripSpendingCard";
@@ -62,7 +64,7 @@ import {
 
 // ---------- types (everything below lives encrypted inside {iv, c}) ----------
 
-type TripMeta = { name: string; currency: string };
+type TripMeta = { name: string; currency: string; place?: Place };
 type TripSettlement = { from: string; to: string; amount: number; currency: string; date: string };
 type TripLink = { title: string; url: string };
 type Item<T> = T & { id: string; by: string; createdAt: Date };
@@ -231,6 +233,7 @@ function TripList({ user }: { user: User }) {
   const [name, setName] = useState("");
   const [currency, setCurrency] = useState("INR");
   const [photo, setPhoto] = useState<File | null>(null);
+  const [place, setPlace] = useState<Place | undefined>();
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -271,7 +274,7 @@ function TripList({ user }: { user: User }) {
       const key = await newTripKey();
       const lookup = await lookupId(tripCode);
       const batch = writeBatch(db);
-      batch.set(tripRef, { owner: user.uid, createdAt: serverTimestamp(), ...(await seal(key, { name: name.trim(), currency })) });
+      batch.set(tripRef, { owner: user.uid, createdAt: serverTimestamp(), ...(await seal(key, { name: name.trim(), currency, ...(place && { place }) } satisfies TripMeta)) });
       batch.set(doc(db, "trips", tripRef.id, "members", user.uid), { via: "owner", joinedAt: serverTimestamp() });
       batch.set(doc(db, "tripCodes", lookup), { tripId: tripRef.id, ...(await wrapTripKey(key, tripCode)) });
       batch.set(doc(db, "users", user.uid, "trips", tripRef.id), { joinedAt: serverTimestamp() });
@@ -348,6 +351,7 @@ function TripList({ user }: { user: User }) {
               Preferred currency
               <CurrencySelect value={currency} onChange={setCurrency} rates={cachedRates()} />
             </label>
+            <PlacePicker label="Destination (optional, for local time and weather)" value={place} onPick={setPlace} />
             <label className="field-label">
               Cover photo (optional)
               <input type="file" accept="image/*" onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} />
@@ -489,6 +493,7 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
   const [photoBusy, setPhotoBusy] = useState(false);
   const banner = usePhoto(key, tripId, "banner");
   const icon = usePhoto(key, tripId, "icon");
+  const weather = useTripWeather(meta?.place);
 
   useEffect(() => {
     if (params.get("photo") === "failed") setError("The trip was created, but the cover photo couldn't be saved. Try another one.");
@@ -641,7 +646,7 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
   return (
     <main className="shell trip-shell">
       <header
-        className={`trip-hero ${banner ? "has-photo" : ""}`}
+        className={`trip-hero ${banner ? "has-photo" : weather ? `weather-cover phase-${weather.phase} sky-${weather.sky ?? "clear"}` : ""}`}
         style={banner ? { backgroundImage: `linear-gradient(180deg, rgba(15,23,42,0.15), rgba(15,23,42,0.7)), url(${banner})` } : undefined}
       >
         <div className="trip-hero-main">
@@ -654,6 +659,7 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
             <p>
               End-to-end encrypted · {people.length} {people.length === 1 ? "person" : "people"}
             </p>
+            {weather && <WeatherWidget weather={weather} compact={Boolean(banner)} />}
           </div>
         </div>
         <div className="trip-hero-side">
@@ -679,6 +685,10 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
               )}
             </div>
           )}
+          <details className="place-edit">
+            <summary>{meta?.place ? `Change destination (${meta.place.name})` : "Add destination"}</summary>
+            <PlacePicker value={meta?.place} onPick={(next) => meta && saveMeta({ ...meta, place: next })} />
+          </details>
           <label className="field-label preferred">
             Preferred currency
             <CurrencySelect value={currency} onChange={(next) => meta && saveMeta({ ...meta, currency: next })} rates={rates} />
