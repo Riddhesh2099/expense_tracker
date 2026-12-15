@@ -120,3 +120,18 @@ export function expensesToCsv(expenses: Expense[], categoryName: (id: string) =>
   // BOM so Excel reads UTF-8 (₹, non-ASCII titles) instead of the local ANSI code page.
   return "﻿" + [header, ...rows].map((row) => row.map(csvCell).join(",")).join("\r\n");
 }
+
+/**
+ * A flight number as people type it ("6e 2134", "AI-101", "BAW 117") → "6E2134", or null if it isn't one.
+ * Airline: 2-char IATA (letters/digits, at least one letter) or 3-letter ICAO; then 1-4 digits and an optional suffix.
+ */
+export function normalizeFlightNumber(input: string): string | null {
+  const match = /^([A-Z\d]{2}|[A-Z]{3})[\s-]*(\d{1,4}[A-Z]?)$/.exec(input.trim().toUpperCase());
+  if (!match || !/[A-Z]/.test(match[1])) return null;
+  return match[1] + match[2];
+}
+
+/** Live status for a flight: Google's flight card, which covers most airlines with no API key. */
+export function flightStatusUrl(flight: string) {
+  return `https://www.google.com/search?q=${encodeURIComponent(`${flight} flight status`)}`;
+}

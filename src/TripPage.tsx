@@ -11,6 +11,7 @@ import {
   KeyRound,
   LogOut,
   Plane,
+  PlaneTakeoff,
   Plus,
   RefreshCw,
   Trash2,
@@ -33,7 +34,7 @@ import {
   writeBatch,
 } from "./store";
 import { db } from "./firebase";
-import { formatInputDate } from "./lib";
+import { flightStatusUrl, formatInputDate, normalizeFlightNumber } from "./lib";
 import { balances, computeShares, formatCurrency, parseMoney, simplify } from "./split";
 import { cachedRates, COMMON_CURRENCIES, convert, fetchRates, RATES_SOURCE, rateOf, type Rates } from "./currency";
 import { NotesBoard, type TripNote } from "./TripNotes";
@@ -237,6 +238,9 @@ function TripList({ user }: { user: User }) {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // Which tile's form is open. Until they pick one, the new-trip form shows only when there are no trips yet.
+  const [chosen, setPanel] = useState<"new" | "flight" | null | undefined>();
+  const panel = chosen === undefined ? (trips.length ? null : "new") : chosen;
 
   useEffect(() => {
     if (!db) return;
@@ -341,26 +345,53 @@ function TripList({ user }: { user: User }) {
           )}
         </section>
         <div className="side-stack">
-          <form className="panel form-panel" onSubmit={create}>
-            <div className="panel-title">
-              <Plus size={18} />
-              <h2>New trip</h2>
-            </div>
-            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Trip name, e.g. Bali 2027" required maxLength={80} />
-            <label className="field-label">
-              Preferred currency
-              <CurrencySelect value={currency} onChange={setCurrency} rates={cachedRates()} />
-            </label>
-            <PlacePicker label="Destination (optional, for local time and weather)" value={place} onPick={setPlace} />
-            <label className="field-label">
-              Cover photo (optional)
-              <input type="file" accept="image/*" onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} />
-            </label>
-            <button disabled={busy}>
-              <Check size={18} />
-              {busy ? "Creating…" : "Create trip"}
+          <div className="action-tiles">
+            <button
+              type="button"
+              className={`action-tile ${panel === "new" ? "active" : ""}`}
+              aria-expanded={panel === "new"}
+              aria-controls="trip-action-panel"
+              onClick={() => setPanel(panel === "new" ? null : "new")}
+            >
+              <Plus size={20} aria-hidden="true" />
+              <strong>New trip</strong>
+              <span>Start a shared, encrypted trip</span>
             </button>
-          </form>
+            <button
+              type="button"
+              className={`action-tile ${panel === "flight" ? "active" : ""}`}
+              aria-expanded={panel === "flight"}
+              aria-controls="trip-action-panel"
+              onClick={() => setPanel(panel === "flight" ? null : "flight")}
+            >
+              <PlaneTakeoff size={20} aria-hidden="true" />
+              <strong>Track a flight</strong>
+              <span>Live status by flight number</span>
+            </button>
+          </div>
+          {panel === "new" && (
+            <form id="trip-action-panel" className="panel form-panel" onSubmit={create}>
+              <div className="panel-title">
+                <Plus size={18} />
+                <h2>New trip</h2>
+              </div>
+              <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Trip name, e.g. Bali 2027" required maxLength={80} />
+              <label className="field-label">
+                Preferred currency
+                <CurrencySelect value={currency} onChange={setCurrency} rates={cachedRates()} />
+              </label>
+              <PlacePicker label="Destination (optional, for local time and weather)" value={place} onPick={setPlace} />
+              <label className="field-label">
+                Cover photo (optional)
+                <input type="file" accept="image/*" onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} />
+              </label>
+              <button disabled={busy}>
+                <Check size={18} />
+                {busy ? "Creating…" : "Create trip"}
+              </button>
+            </form>
+          )}
+          {panel === "flight" && <TrackFlight id="trip-action-panel" />}
           <form className="panel form-panel" onSubmit={join}>
             <div className="panel-title">
               <KeyRound size={18} />
@@ -379,6 +410,49 @@ function TripList({ user }: { user: User }) {
         </div>
       </section>
     </main>
+  );
+}
+
+function TrackFlight({ id }: { id: string }) {
+  const [input, setInput] = useState("");
+  const [problem, setProblem] = useState("");
+
+  function track(event: FormEvent) {
+    event.preventDefault();
+    const flight = normalizeFlightNumber(input);
+    if (!flight) return setProblem("That doesn't look like a flight number. Try something like 6E 2134 or AI 101.");
+    setProblem("");
+    window.open(flightStatusUrl(flight), "_blank", "noopener,noreferrer");
+  }
+
+  return (
+    <form id={id} className="panel form-panel" onSubmit={track}>
+      <div className="panel-title">
+        <PlaneTakeoff size={18} />
+        <h2>Track a flight</h2>
+      </div>
+      <label className="field-label">
+        Flight number
+        <input
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          placeholder="e.g. 6E 2134"
+          autoComplete="off"
+          autoCapitalize="characters"
+          spellCheck={false}
+          required
+          aria-invalid={Boolean(problem)}
+          aria-describedby={`${id}-hint`}
+        />
+      </label>
+      <p id={`${id}-hint`} className={problem ? "error" : "hint"}>
+        {problem || "Opens today's live status (departure, arrival, delays, gate) in a new tab."}
+      </p>
+      <button>
+        <PlaneTakeoff size={18} />
+        Track
+      </button>
+    </form>
   );
 }
 

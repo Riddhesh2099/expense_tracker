@@ -92,3 +92,16 @@ test("expensesToCsv defuses spreadsheet formulas in text but not in amounts", ()
   const [, row] = csv.split("\r\n");
   assert.equal(row, "2026-10-10,'=HYPERLINK(1),'@x,Food,UPI,-5,");
 });
+
+test("normalizeFlightNumber accepts what people type and rejects the rest", async () => {
+  const { normalizeFlightNumber, flightStatusUrl } = await import("../src/lib.ts");
+  assert.equal(normalizeFlightNumber("6e 2134"), "6E2134");
+  assert.equal(normalizeFlightNumber(" AI-101 "), "AI101");
+  assert.equal(normalizeFlightNumber("BAW117"), "BAW117");
+  assert.equal(normalizeFlightNumber("UK 811A"), "UK811A");
+  assert.equal(normalizeFlightNumber("12 345"), null); // airline code needs a letter
+  assert.equal(normalizeFlightNumber("AI"), null);
+  assert.equal(normalizeFlightNumber("AI 12345"), null);
+  assert.equal(normalizeFlightNumber("hello world"), null);
+  assert.equal(flightStatusUrl("6E2134"), "https://www.google.com/search?q=6E2134%20flight%20status");
+});
