@@ -109,6 +109,8 @@ Run lint, tests, rules tests and build before pushing. CI runs the same, plus `f
   `prefers-reduced-motion: no-preference`.
 - Keep heavy code lazy: charts (`ExpenseCharts`, `TripSpending`), `SplitPage` and `TripPage` load via `React.lazy`.
   Don't import them (or recharts) statically from `App.tsx`, and don't add recharts to `manualChunks`.
+- App Check (`src/firebase.ts`) turns on only when `VITE_RECAPTCHA_SITE_KEY` (reCAPTCHA v3) is set. Keep Firestore
+  enforcement OFF in the console unless `ridv` gets an App Check debug token: the CLI's REST calls carry none.
 - Security headers live in `firebase.json`. CSP and COOP are **report-only** until verified against real sign-in
   (check DevTools console for violations, then rename to `Content-Security-Policy` / `Cross-Origin-Opener-Policy`).
   The CSP allows the one inline script in `index.html` by hash; `tests/csp.test.ts` fails if they drift.
