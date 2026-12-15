@@ -7,6 +7,7 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Link2,
   Images,
   KeyRound,
   LogOut,
@@ -1246,7 +1247,7 @@ function LinksCard({
           return href ? (
             <div className="link-tile" key={link.id}>
               <a href={href} target="_blank" rel="noopener noreferrer">
-                <img src={`https://www.google.com/s2/favicons?domain=${new URL(href).hostname}&sz=32`} alt="" width={20} height={20} />
+                <Link2 size={18} aria-hidden="true" /> {/* no favicon service: it would tell Google which links a trip holds */}
                 <span>{link.title}</span>
                 <ExternalLink size={14} />
               </a>
