@@ -1,4 +1,4 @@
-import { FormEvent, type ReactNode, useEffect, useId, useMemo, useState } from "react";
+import { type CSSProperties, FormEvent, lazy, type PointerEvent as ReactPointerEvent, type ReactNode, Suspense, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { User } from "firebase/auth";
 import {
   ArrowRightLeft,
@@ -11,6 +11,7 @@ import {
   KeyRound,
   LogOut,
   Plane,
+  PlaneTakeoff,
   Plus,
   RefreshCw,
   Trash2,
@@ -33,12 +34,18 @@ import {
   writeBatch,
 } from "./store";
 import { db } from "./firebase";
-import { formatInputDate } from "./lib";
+import { flightStatusUrl, formatInputDate, normalizeFlightNumber } from "./lib";
 import { balances, computeShares, formatCurrency, parseMoney, simplify } from "./split";
 import { cachedRates, COMMON_CURRENCIES, convert, fetchRates, RATES_SOURCE, rateOf, type Rates } from "./currency";
 import { NotesBoard, type TripNote } from "./TripNotes";
+import { PlacePicker, useTripWeather, WeatherWidget } from "./TripWeather";
+import type { Place } from "./weather";
+import { confirmDialog } from "./dialogs";
 import { inCurrency, type Person, type TripExpense, tripExpensesToCsv } from "./tripReport";
-import { SpendingCard, TripSpending } from "./TripSpending";
+import { SpendingCard } from "./TripSpendingCard";
+
+// The Spending view is the only part of a trip that charts, so it (and the chart library) loads on demand.
+const TripSpending = lazy(() => import("./TripSpending"));
 import {
   lookupId,
   newTripCode,
@@ -58,7 +65,7 @@ import {
 
 // ---------- types (everything below lives encrypted inside {iv, c}) ----------
 
-type TripMeta = { name: string; currency: string };
+type TripMeta = { name: string; currency: string; place?: Place };
 type TripSettlement = { from: string; to: string; amount: number; currency: string; date: string };
 type TripLink = { title: string; url: string };
 type Item<T> = T & { id: string; by: string; createdAt: Date };
@@ -227,9 +234,13 @@ function TripList({ user }: { user: User }) {
   const [name, setName] = useState("");
   const [currency, setCurrency] = useState("INR");
   const [photo, setPhoto] = useState<File | null>(null);
+  const [place, setPlace] = useState<Place | undefined>();
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // Which tile's form is open. Until they pick one, the new-trip form shows only when there are no trips yet.
+  const [chosen, setPanel] = useState<"new" | "flight" | null | undefined>();
+  const panel = chosen === undefined ? (trips.length ? null : "new") : chosen;
 
   useEffect(() => {
     if (!db) return;
@@ -267,7 +278,7 @@ function TripList({ user }: { user: User }) {
       const key = await newTripKey();
       const lookup = await lookupId(tripCode);
       const batch = writeBatch(db);
-      batch.set(tripRef, { owner: user.uid, createdAt: serverTimestamp(), ...(await seal(key, { name: name.trim(), currency })) });
+      batch.set(tripRef, { owner: user.uid, createdAt: serverTimestamp(), ...(await seal(key, { name: name.trim(), currency, ...(place && { place }) } satisfies TripMeta)) });
       batch.set(doc(db, "trips", tripRef.id, "members", user.uid), { via: "owner", joinedAt: serverTimestamp() });
       batch.set(doc(db, "tripCodes", lookup), { tripId: tripRef.id, ...(await wrapTripKey(key, tripCode)) });
       batch.set(doc(db, "users", user.uid, "trips", tripRef.id), { joinedAt: serverTimestamp() });
@@ -334,25 +345,53 @@ function TripList({ user }: { user: User }) {
           )}
         </section>
         <div className="side-stack">
-          <form className="panel form-panel" onSubmit={create}>
-            <div className="panel-title">
-              <Plus size={18} />
-              <h2>New trip</h2>
-            </div>
-            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Trip name, e.g. Bali 2027" required maxLength={80} />
-            <label className="field-label">
-              Preferred currency
-              <CurrencySelect value={currency} onChange={setCurrency} rates={cachedRates()} />
-            </label>
-            <label className="field-label">
-              Cover photo (optional)
-              <input type="file" accept="image/*" onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} />
-            </label>
-            <button disabled={busy}>
-              <Check size={18} />
-              {busy ? "Creating…" : "Create trip"}
+          <div className="action-tiles">
+            <button
+              type="button"
+              className={`action-tile ${panel === "new" ? "active" : ""}`}
+              aria-expanded={panel === "new"}
+              aria-controls="trip-action-panel"
+              onClick={() => setPanel(panel === "new" ? null : "new")}
+            >
+              <Plus size={20} aria-hidden="true" />
+              <strong>New trip</strong>
+              <span>Start a shared, encrypted trip</span>
             </button>
-          </form>
+            <button
+              type="button"
+              className={`action-tile ${panel === "flight" ? "active" : ""}`}
+              aria-expanded={panel === "flight"}
+              aria-controls="trip-action-panel"
+              onClick={() => setPanel(panel === "flight" ? null : "flight")}
+            >
+              <PlaneTakeoff size={20} aria-hidden="true" />
+              <strong>Track a flight</strong>
+              <span>Live status by flight number</span>
+            </button>
+          </div>
+          {panel === "new" && (
+            <form id="trip-action-panel" className="panel form-panel" onSubmit={create}>
+              <div className="panel-title">
+                <Plus size={18} />
+                <h2>New trip</h2>
+              </div>
+              <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Trip name, e.g. Bali 2027" required maxLength={80} />
+              <label className="field-label">
+                Preferred currency
+                <CurrencySelect value={currency} onChange={setCurrency} rates={cachedRates()} />
+              </label>
+              <PlacePicker label="Destination (optional, for local time and weather)" value={place} onPick={setPlace} />
+              <label className="field-label">
+                Cover photo (optional)
+                <input type="file" accept="image/*" onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} />
+              </label>
+              <button disabled={busy}>
+                <Check size={18} />
+                {busy ? "Creating…" : "Create trip"}
+              </button>
+            </form>
+          )}
+          {panel === "flight" && <TrackFlight id="trip-action-panel" />}
           <form className="panel form-panel" onSubmit={join}>
             <div className="panel-title">
               <KeyRound size={18} />
@@ -371,6 +410,49 @@ function TripList({ user }: { user: User }) {
         </div>
       </section>
     </main>
+  );
+}
+
+function TrackFlight({ id }: { id: string }) {
+  const [input, setInput] = useState("");
+  const [problem, setProblem] = useState("");
+
+  function track(event: FormEvent) {
+    event.preventDefault();
+    const flight = normalizeFlightNumber(input);
+    if (!flight) return setProblem("That doesn't look like a flight number. Try something like 6E 2134 or AI 101.");
+    setProblem("");
+    window.open(flightStatusUrl(flight), "_blank", "noopener,noreferrer");
+  }
+
+  return (
+    <form id={id} className="panel form-panel" onSubmit={track}>
+      <div className="panel-title">
+        <PlaneTakeoff size={18} />
+        <h2>Track a flight</h2>
+      </div>
+      <label className="field-label">
+        Flight number
+        <input
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          placeholder="e.g. 6E 2134"
+          autoComplete="off"
+          autoCapitalize="characters"
+          spellCheck={false}
+          required
+          aria-invalid={Boolean(problem)}
+          aria-describedby={`${id}-hint`}
+        />
+      </label>
+      <p id={`${id}-hint`} className={problem ? "error" : "hint"}>
+        {problem || "Opens today's live status (departure, arrival, delays, gate) in a new tab."}
+      </p>
+      <button>
+        <PlaneTakeoff size={18} />
+        Track
+      </button>
+    </form>
   );
 }
 
@@ -405,7 +487,7 @@ function TripCard({ tripId, uid }: { tripId: string; uid: string }) {
   }, [tripId, code]);
 
   async function forget() {
-    if (!db || !window.confirm("Remove this trip from your list?")) return;
+    if (!db || !(await confirmDialog({ title: "Remove this trip from your list?", confirmLabel: "Remove", danger: true }))) return;
     await deleteDoc(doc(db, "users", uid, "trips", tripId));
     rememberCode(tripId, null);
   }
@@ -485,6 +567,7 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
   const [photoBusy, setPhotoBusy] = useState(false);
   const banner = usePhoto(key, tripId, "banner");
   const icon = usePhoto(key, tripId, "icon");
+  const weather = useTripWeather(meta?.place);
 
   useEffect(() => {
     if (params.get("photo") === "failed") setError("The trip was created, but the cover photo couldn't be saved. Try another one.");
@@ -505,7 +588,7 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
   }
 
   async function removePhoto() {
-    if (!db || !window.confirm("Remove the cover photo for everyone?")) return;
+    if (!db || !(await confirmDialog({ title: "Remove the cover photo?", body: "It's removed for everyone in the trip.", confirmLabel: "Remove", danger: true }))) return;
     const batch = writeBatch(db);
     batch.delete(doc(db, "trips", tripId, "media", "banner"));
     batch.delete(doc(db, "trips", tripId, "media", "icon"));
@@ -614,22 +697,30 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
 
   if (params.get("view") === "spending") {
     return (
-      <TripSpending
-        tripId={tripId}
-        tripName={meta?.name ?? ""}
-        people={people}
-        expenses={expenses}
-        currency={currency}
-        rates={rates}
-        onExport={exportCsv}
-      />
+      <Suspense
+        fallback={
+          <div className="centered" role="status">
+            Loading spending…
+          </div>
+        }
+      >
+        <TripSpending
+          tripId={tripId}
+          tripName={meta?.name ?? ""}
+          people={people}
+          expenses={expenses}
+          currency={currency}
+          rates={rates}
+          onExport={exportCsv}
+        />
+      </Suspense>
     );
   }
 
   return (
     <main className="shell trip-shell">
       <header
-        className={`trip-hero ${banner ? "has-photo" : ""}`}
+        className={`trip-hero ${banner ? "has-photo" : weather ? `weather-cover phase-${weather.phase} sky-${weather.sky ?? "clear"}` : ""}`}
         style={banner ? { backgroundImage: `linear-gradient(180deg, rgba(15,23,42,0.15), rgba(15,23,42,0.7)), url(${banner})` } : undefined}
       >
         <div className="trip-hero-main">
@@ -642,6 +733,7 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
             <p>
               End-to-end encrypted · {people.length} {people.length === 1 ? "person" : "people"}
             </p>
+            {weather && <WeatherWidget weather={weather} compact={Boolean(banner)} />}
           </div>
         </div>
         <div className="trip-hero-side">
@@ -667,6 +759,10 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
               )}
             </div>
           )}
+          <details className="place-edit">
+            <summary>{meta?.place ? `Change destination (${meta.place.name})` : "Add destination"}</summary>
+            <PlacePicker value={meta?.place} onPick={(next) => meta && saveMeta({ ...meta, place: next })} />
+          </details>
           <label className="field-label preferred">
             Preferred currency
             <CurrencySelect value={currency} onChange={(next) => meta && saveMeta({ ...meta, currency: next })} rates={rates} />
@@ -926,7 +1022,10 @@ function TripSplit({
                   <div className="row-actions">
                     <button
                       className="icon-only ghost danger"
-                      onClick={() => window.confirm(`Delete "${e.title}" for everyone?`) && onRemove("expenses", e.id)}
+                      onClick={async () =>
+                        (await confirmDialog({ title: `Delete "${e.title}"?`, body: "It's removed for everyone in the trip.", confirmLabel: "Delete", danger: true })) &&
+                        onRemove("expenses", e.id)
+                      }
                       aria-label={`Delete ${e.title}`}
                     >
                       <Trash2 size={16} />
@@ -1172,24 +1271,70 @@ function LinksCard({
 }
 
 /** "?" button with a short explanation: hover (mouse), tap (touch) or focus (keyboard) shows it; Escape hides. */
+// popover="hint" is unsupported in Safari: there the browser reports "manual", which a click-opened toggletip would
+// never close. Switch it to "auto" in beforetoggle (the browser reads the type after that event).
+const HINT_SUPPORTED = (() => {
+  const probe = document.createElement("div");
+  probe.setAttribute("popover", "hint");
+  return probe.popover === "hint";
+})();
+
+/**
+ * "?" toggletip (Modern Web Guidance: interest-triggered-tooltips, toggletip pattern). Click / tap / Enter opens it via
+ * popovertarget; mouse hover opens it too. The native popover gives light dismiss, Esc and top-layer rendering.
+ */
 function InfoTip({ label, children }: { label: string; children: ReactNode }) {
+  const id = `tip-${useId().replace(/[^\w-]/g, "")}`;
+  const tipRef = useRef<HTMLSpanElement>(null);
   const [open, setOpen] = useState(false);
-  const id = useId();
+
+  useEffect(() => {
+    const tip = tipRef.current;
+    if (!tip) return;
+    const before = (e: Event) => {
+      if (!HINT_SUPPORTED && (e as ToggleEvent).newState === "open") tip.popover = "auto";
+    };
+    const toggle = (e: Event) => setOpen((e as ToggleEvent).newState === "open"); // aria-expanded follows the popover
+    tip.addEventListener("beforetoggle", before);
+    tip.addEventListener("toggle", toggle);
+    return () => {
+      tip.removeEventListener("beforetoggle", before);
+      tip.removeEventListener("toggle", toggle);
+    };
+  }, []);
+
+  // Mouse only: touch and keyboard use the button. Leaving the trigger *and* the tip (a DOM child) hides it, so the
+  // pointer can move onto the text (WCAG 1.4.13 hoverable).
+  const show = (e: ReactPointerEvent) => {
+    if (e.pointerType === "mouse" && !tipRef.current?.matches(":popover-open")) tipRef.current?.showPopover?.();
+  };
+  const hide = (e: ReactPointerEvent) => {
+    if (e.pointerType === "mouse" && tipRef.current?.matches(":popover-open")) tipRef.current?.hidePopover?.();
+  };
+
+  // Explicit, per-instance anchor pair: the implicit popovertarget anchor isn't applied in every browser yet.
+  const anchor = `--${id}`;
+
   return (
-    <span className={`info-tip ${open ? "open" : ""}`} onMouseLeave={() => setOpen(false)}>
+    <span className="info-tip" onPointerEnter={show} onPointerLeave={hide}>
       <button
         type="button"
         className="info-tip-button"
         aria-label={label}
-        aria-describedby={id}
         aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        onBlur={() => setOpen(false)}
-        onKeyDown={(e) => e.key === "Escape" && setOpen(false)}
+        style={{ anchorName: anchor } as CSSProperties}
+        {...({ popovertarget: id, popovertargetaction: "show" } as Record<string, string>)}
       >
         ?
       </button>
-      <span role="tooltip" id={id} className="info-tip-text">
+      <span
+        ref={tipRef}
+        id={id}
+        role="tooltip"
+        className="info-tip-text"
+        style={{ positionAnchor: anchor } as CSSProperties}
+        {...({ popover: "hint" } as Record<string, string>)}
+      >
         {children}
       </span>
     </span>
@@ -1266,7 +1411,7 @@ function TripDanger({ user, tripId, code, isOwner }: { user: User; tripId: strin
   const [busy, setBusy] = useState(false);
 
   async function leave() {
-    if (!db || !window.confirm("Leave this trip? You can rejoin with the code.")) return;
+    if (!db || !(await confirmDialog({ title: "Leave this trip?", body: "You can rejoin with the code.", confirmLabel: "Leave trip", danger: true }))) return;
     setBusy(true);
     const batch = writeBatch(db);
     batch.delete(doc(db, "trips", tripId, "members", user.uid));
@@ -1277,7 +1422,13 @@ function TripDanger({ user, tripId, code, isOwner }: { user: User; tripId: strin
   }
 
   async function destroy() {
-    if (!db || !window.confirm("Delete this trip and everything in it, for everyone? This can't be undone.")) return;
+    const sure = await confirmDialog({
+      title: "Delete this trip?",
+      body: "Everything in it is deleted for everyone. This can't be undone.",
+      confirmLabel: "Delete trip",
+      danger: true,
+    });
+    if (!db || !sure) return;
     setBusy(true);
     // ponytail: one batch caps at 500 writes; chunk it if a trip ever holds more items than that.
     const batch = writeBatch(db);

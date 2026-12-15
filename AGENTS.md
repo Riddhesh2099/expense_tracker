@@ -57,6 +57,9 @@ their entered currency + the rate at entry; balances show in the trip's preferre
 rates from open.er-api.com, attribution link required). "Part of a group?" on sign-in uses anonymous auth.
 The creator's cover photo is re-encoded in the browser (strips EXIF/GPS) into `media/banner` (≤1600px) and
 `media/icon` (160px square), encrypted like everything else, stored in Firestore (Storage needs the Blaze plan).
+An optional destination (`place` in the sealed trip meta) drives the hero: local time + today's weather from Open-Meteo
+(`src/weather.ts`, `src/TripWeather.tsx`; no key, CC BY attribution link required, 30-min localStorage cache), shown as
+the default cover when there's no photo and as a chip on top of one. Only today's weather, by design.
 Keep-style notes/checklists (bucket lists) live in `trips/{id}/notes` (`src/TripNotes.tsx`); saved on close, not per
 keystroke (one write per edit); any member edits any note, last write wins.
 
@@ -100,6 +103,15 @@ Run lint, tests, rules tests and build before pushing. CI runs the same, plus `f
 - `cliLogins/{code}` is the `ridv login` handoff: create-only, own uid, expiring ≤ 15 min, readable by code
   until expiry, never listable. Don't loosen it.
 - Keep a `ponytail:`-style comment where a shortcut has a known ceiling (e.g. 500-write batch limit).
+- UI follows Chrome's Modern Web Guidance (plugin installed): confirmations/prompts use `confirmDialog` /
+  `promptDialog` from `src/dialogs.ts` (native `<dialog>`), never `window.confirm/prompt`; tooltips are native popovers;
+  every control has a label (visible, or `.visually-hidden`); spatial motion only under
+  `prefers-reduced-motion: no-preference`.
+- Keep heavy code lazy: charts (`ExpenseCharts`, `TripSpending`), `SplitPage` and `TripPage` load via `React.lazy`.
+  Don't import them (or recharts) statically from `App.tsx`, and don't add recharts to `manualChunks`.
+- Security headers live in `firebase.json`. CSP and COOP are **report-only** until verified against real sign-in
+  (check DevTools console for violations, then rename to `Content-Security-Policy` / `Cross-Origin-Opener-Policy`).
+  The CSP allows the one inline script in `index.html` by hash; `tests/csp.test.ts` fails if they drift.
 
 ## Git, PRs and deploys
 

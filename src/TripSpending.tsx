@@ -1,7 +1,7 @@
 // Trip spending breakdown: by person (paid vs share) and by day. /trip?t=<id>&view=spending, plus a summary card
 // on the trip page that links here. All numbers come from src/tripReport.ts, the same maths as the balances.
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { BarChart3, CalendarDays, Download, Users } from "lucide-react";
+import { CalendarDays, Download, Users } from "lucide-react";
 import { formatCurrency } from "./split";
 import { formatCompactMoney } from "./lib";
 import type { Rates } from "./currency";
@@ -26,52 +26,7 @@ const dayName = (iso: string) =>
   new Date(`${iso}T12:00:00`).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
 const TICK = { fill: "#94a3b8", fontSize: 12 };
 
-/** Compact card for the trip page; the whole card opens the full breakdown. */
-export function SpendingCard({ tripId, people, expenses, currency, rates }: Omit<Props, "tripName" | "onExport">) {
-  const { rows } = spendingByPerson(people, expenses, currency, rates);
-  const days = spendingByDay(expenses, currency, rates);
-  const total = days.reduce((sum, d) => sum + d.total, 0);
-  const top = rows.find((r) => r.share > 0);
-  const busiest = [...days].sort((a, b) => b.total - a.total)[0];
-  const money = (n: number) => formatCurrency(n, currency);
-  return (
-    <a className="panel spending-card" href={`?t=${tripId}&view=spending`}>
-      <div className="panel-title">
-        <BarChart3 size={18} />
-        <h2>Spending</h2>
-        <span className="push-right open-arrow">Open →</span>
-      </div>
-      {expenses.length ? (
-        <dl className="spending-facts">
-          <div>
-            <dt>Total</dt>
-            <dd>{money(total)}</dd>
-          </div>
-          <div>
-            <dt>Per day</dt>
-            <dd>{days.length ? money(Math.round((total / days.length) * 100) / 100) : "—"}</dd>
-          </div>
-          {top && (
-            <div>
-              <dt>Biggest share</dt>
-              <dd>{top.name}</dd>
-            </div>
-          )}
-          {busiest && (
-            <div>
-              <dt>Busiest day</dt>
-              <dd>{dayName(busiest.date)}</dd>
-            </div>
-          )}
-        </dl>
-      ) : (
-        <p className="hint">Add trip expenses to see who spent what, and when.</p>
-      )}
-    </a>
-  );
-}
-
-export function TripSpending({ tripId, tripName, people, expenses, currency, rates, onExport }: Props) {
+export default function TripSpending({ tripId, tripName, people, expenses, currency, rates, onExport }: Props) {
   const { rows, unconverted } = spendingByPerson(people, expenses, currency, rates);
   const days = spendingByDay(expenses, currency, rates);
   const total = days.reduce((sum, d) => sum + d.total, 0);
