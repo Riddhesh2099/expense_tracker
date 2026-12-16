@@ -61,6 +61,9 @@ The creator's cover photo is re-encoded in the browser (strips EXIF/GPS) into `m
 An optional destination (`place` in the sealed trip meta) drives the hero: local time + today's weather from Open-Meteo
 (`src/weather.ts`, `src/TripWeather.tsx`; no key, CC BY attribution link required, 30-min localStorage cache), shown as
 the default cover when there's no photo and as a chip on top of one. Only today's weather, by design.
+Every ciphertext is bound to its document path (AES-GCM additional data, `seal(key, value, path)`), so new items
+get their id before encrypting (`setDoc` on `doc(collection(...))`). The owner's "Reset access" re-keys the whole trip
+in one batch (new code, everyone else removed); trip expenses/settlements are editable only by their author or owner.
 Keep-style notes/checklists (bucket lists) live in `trips/{id}/notes` (`src/TripNotes.tsx`); saved on close, not per
 keystroke (one write per edit); any member edits any note, last write wins.
 

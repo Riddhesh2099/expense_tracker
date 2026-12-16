@@ -733,8 +733,15 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
               ← Trips
             </a>
             <h1>{meta?.name ?? "…"}</h1>
-            <p>
-              End-to-end encrypted · {people.length} {people.length === 1 ? "person" : "people"}
+            <p className="trip-hero-meta">
+              End-to-end encrypted
+              <InfoTip label="What's encrypted">
+                Names, amounts, notes, links, photos and the destination are encrypted in your browser with the trip code;
+                our database only stores ciphertext. Not encrypted: who is in the trip (account ids), when things were
+                added, and how many there are. To show local weather, the destination is sent to Open-Meteo, and
+                exchange rates come from open.er-api.com.
+              </InfoTip>
+              · {people.length} {people.length === 1 ? "person" : "people"}
             </p>
             {weather && <WeatherWidget weather={weather} compact={Boolean(banner)} />}
           </div>

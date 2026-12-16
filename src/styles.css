@@ -2472,3 +2472,7 @@ a.link-chip:hover {
     grid-column: 1 / -1;
   }
 }
+
+.trip-hero-meta .info-tip {
+  margin: 0 6px 0 4px;
+}
