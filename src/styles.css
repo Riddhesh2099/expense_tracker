@@ -2485,3 +2485,10 @@ a.link-chip:hover {
   margin: 0 0 16px;
   padding: 10px 14px;
 }
+
+.template-select {
+  border-radius: 10px;
+  font-size: 0.85rem;
+  max-width: 9.5rem;
+  padding: 6px 8px;
+}
