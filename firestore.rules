@@ -38,13 +38,14 @@ service cloud.firestore {
         && optStr(d, 'color', 32) && optNum(d, 'budget') && optTime(d, 'createdAt');
     }
 
-    // `ridv login` handoff slots, keyed by a random 32+ char code only the CLI and the browser know.
-    // Create-only, own uid only, expiring within 15 min; anyone holding the code may read it until it
-    // expires, and delete it (no listing). The CLI deletes it after reading. TTL policies need billing,
-    // so instead an expired slot simply becomes unreadable.
+    // `ridv login` handoff slots. The signed-in web page makes a random 192-bit code, shows it to the user, and
+    // writes its token at cliLogins/{SHA-256(code)}; the user pastes the code into the CLI. The code never appears
+    // in a URL, so a link can't phish a session. Create-only, own uid only, expiring within 15 min; anyone holding
+    // the id may read it until it expires, and delete it (no listing). The CLI deletes it after reading. TTL
+    // policies need billing, so instead an expired slot simply becomes unreadable.
     match /cliLogins/{code} {
       allow create: if signedIn()
-        && code.matches('^[0-9a-f]{48}$')
+        && code.matches('^[0-9a-f]{64}$')
         && request.resource.data.keys().hasOnly(['uid', 'email', 'refreshToken', 'expireAt'])
         && request.resource.data.keys().hasAll(['uid', 'email', 'refreshToken', 'expireAt'])
         && request.resource.data.uid == request.auth.uid

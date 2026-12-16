@@ -25,8 +25,8 @@ async function call(method, path, { uid, fields } = {}) {
   return res.status;
 }
 
-// Codes are 48 lowercase hex chars; derive a distinct one per test case.
-const code = (seed) => Buffer.from(seed).toString("hex").padEnd(48, "0").slice(0, 48);
+// Slot ids are SHA-256 lookups: 64 lowercase hex chars; derive a distinct one per test case.
+const code = (seed) => Buffer.from(seed).toString("hex").padEnd(64, "0").slice(0, 64);
 const minutes = (m) => ({ timestampValue: new Date(Date.now() + m * 60_000).toISOString() });
 const slot = (uid, extra = {}) => ({
   uid: { stringValue: uid },
@@ -60,7 +60,8 @@ test("cliLogins: signed-in user can create a slot for themselves only", async ()
 
 test("cliLogins: rejects bad codes, extra/missing/mistyped fields, huge tokens and far-future expiry", async () => {
   assert.equal(await create("short", "alice", slot("alice")), 403);
-  assert.equal(await create("Z".repeat(48), "alice", slot("alice")), 403, "non-hex code");
+  assert.equal(await create("Z".repeat(64), "alice", slot("alice")), 403, "non-hex code");
+  assert.equal(await create("a".repeat(48), "alice", slot("alice")), 403, "old raw 48-hex codes are no longer slot ids");
   assert.equal(await create(code("extra"), "alice", slot("alice", { admin: { booleanValue: true } })), 403);
   const { expireAt: _omit, ...noExpiry } = slot("alice");
   assert.equal(await create(code("no-expiry"), "alice", noExpiry), 403);

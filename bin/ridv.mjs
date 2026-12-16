@@ -3,10 +3,11 @@
 // Auth: `ridv login` hands this browser-free tool a Firebase session from travel.ridventure.com; every call then
 // runs as that user, under the same Firestore security rules as the website. Talks to Firestore REST directly.
 import { execFile } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { balances, computeShares, CURRENCIES, formatCurrency, simplify } from "../src/split.ts";
 
@@ -124,9 +125,15 @@ export function fromFields(fields = {}) {
   return Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, fromValue(v)]));
 }
 
-/** Short code shown in both the terminal and the browser, so you only approve logins you started. */
-export function verificationCode(code) {
-  return `${code.slice(-8, -4)}-${code.slice(-4)}`.toUpperCase();
+/** A login code as pasted from the web page: 48 hex chars; spaces/dashes and case ignored. Same as src/lib.ts. */
+export function normalizeLoginCode(input) {
+  const code = String(input).replace(/[\s-]/g, "").toLowerCase();
+  return /^[0-9a-f]{48}$/.test(code) ? code : null;
+}
+
+/** cliLogins/{this}: SHA-256 of the code, so the code never travels in a URL. Must match src/lib.ts `cliLoginLookup`. */
+export function loginLookup(code) {
+  return createHash("sha256").update(`ridv-cli-login:${code}`).digest("hex");
 }
 
 const money = (n) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(n);
@@ -198,35 +205,42 @@ async function userBase() {
   return `${DOCS}/users/${(await getSession()).uid}`;
 }
 
+// The code comes FROM the signed-in web page and is pasted here, never the other way round: a login link on its
+// own carries no secret, so someone else's link can't hand them your session (the old flow could be phished).
 async function login() {
-  const code = randomBytes(24).toString("hex"); // 48 hex chars (192 bits): the only secret guarding the handoff slot
-  const url = `${SITE}/cli-login?code=${code}`;
-  console.log(`Opening ${url}\nSign in if asked, type this code on the page, and click "Authorize this computer".\n\n  Code: ${verificationCode(code)}\n`);
+  const url = `${SITE}/cli-login`;
+  console.log(`Opening ${url}\nSign in if asked, click "Create a login code", and paste the code here.\nNever paste a code someone else gave you, and never give yours to anyone.\n`);
   const opener = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open";
   execFile(opener, [url], () => {}); // best effort; the URL is printed for headless use
-  const slot = `${DOCS}/cliLogins/${code}?key=${API_KEY}`;
-  // Best effort: if we're interrupted or time out, don't leave a token behind in case the user authorized late.
-  const cleanup = () => request(slot, { method: "DELETE" }).catch(() => {});
-  process.once("SIGINT", () => cleanup().finally(() => process.exit(130)));
-  const deadline = Date.now() + 10 * 60_000;
-  while (Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 2000));
-    let doc;
-    try {
-      doc = await request(slot);
-    } catch (error) {
-      if (error.status === 404) continue; // not authorized yet
-      if (error.status === 403) throw error; // expired/forbidden: retrying won't help
-      continue; // network blips, 429, 5xx: keep polling until the deadline
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const code = normalizeLoginCode(await rl.question("Login code: "));
+      if (!code) {
+        console.log("That isn't a login code (48 letters/digits from the page). Try again.");
+        continue;
+      }
+      const slot = `${DOCS}/cliLogins/${loginLookup(code)}?key=${API_KEY}`;
+      let doc;
+      try {
+        doc = await request(slot);
+      } catch (error) {
+        if (error.status === 404 || error.status === 403) {
+          console.log("No login for that code (wrong, already used, or older than 10 minutes). Create a new one on the page.");
+          continue;
+        }
+        throw error;
+      }
+      await request(slot, { method: "DELETE" }); // one-time: never leave the token lying around
+      const { uid, email, refreshToken } = fromFields(doc.fields);
+      await saveCredentials({ uid, email, refreshToken });
+      await getSession(); // proves the token works before we claim success
+      return console.log(`Logged in as ${email}. Session saved to ${CREDENTIALS}`);
     }
-    await request(slot, { method: "DELETE" }); // one-time: never leave the token lying around
-    const { uid, email, refreshToken } = fromFields(doc.fields);
-    await saveCredentials({ uid, email, refreshToken });
-    await getSession(); // proves the token works before we claim success
-    return console.log(`Logged in as ${email}. Session saved to ${CREDENTIALS}`);
+    throw new Error("Login cancelled. Run `ridv login` again.");
+  } finally {
+    rl.close();
   }
-  await cleanup();
-  throw new Error("Timed out after 10 minutes waiting for the browser. Run `ridv login` again.");
 }
 
 async function getCategories(base) {

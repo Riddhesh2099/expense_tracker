@@ -28,7 +28,8 @@ ridv add 450 Lunch -m Truffles -d yesterday -p upi -c food
 - `ridv categories` — run this first if the category is unclear; pick the closest, don't invent one.
 - `ridv list [-l N] [--json]` — recent expenses + this month's total. `ridv delete <id>` — undo (20-char id from add/list).
 - `ridv whoami` / `ridv login` / `ridv logout`. If a command says "Not logged in" or "session expired", tell the
-  user to run `ridv login` themselves — it opens a browser and needs them to type a code. Never try to complete it.
+  user to run `ridv login` themselves — it opens the signed-in web page, which shows a one-time code they paste into
+  the terminal. Never try to complete it, and never ask for or handle that code.
 - Relative dates ("last Tuesday") aren't parsed: convert to `YYYY-MM-DD` yourself using today's date.
 - Don't guess the amount. If it's missing or ambiguous, ask. Echo back the `Added …` line so the user can check.
 - Use `--json` when you need to chain commands (e.g. keep the id for a possible undo).
@@ -100,8 +101,9 @@ Run lint, tests, rules tests and build before pushing. CI runs the same, plus `f
 - Amounts are INR numbers; dates are stored as Firestore timestamps at **local noon** (avoids TZ day-shift).
 - Firestore field shapes must match between the web app and `ridv` (integers as `integerValue`, etc.).
 - Any change to `firestore.rules` needs matching cases in `tests/rules.emulator.mjs`.
-- `cliLogins/{code}` is the `ridv login` handoff: create-only, own uid, expiring ≤ 15 min, readable by code
-  until expiry, never listable. Don't loosen it.
+- `cliLogins/{SHA-256("ridv-cli-login:" + code)}` is the `ridv login` handoff. The code is made by the signed-in
+  web page and pasted into the CLI; it must never travel the other way or appear in a URL (that was phishable).
+  Create-only, own uid, expiring ≤ 15 min, readable by id until expiry, never listable. Don't loosen it.
 - Keep a `ponytail:`-style comment where a shortcut has a known ceiling (e.g. 500-write batch limit).
 - UI follows Chrome's Modern Web Guidance (plugin installed): confirmations/prompts use `confirmDialog` /
   `promptDialog` from `src/dialogs.ts` (native `<dialog>`), never `window.confirm/prompt`; tooltips are native popovers;
