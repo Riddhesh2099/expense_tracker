@@ -135,3 +135,18 @@ export function normalizeFlightNumber(input: string): string | null {
 export function flightStatusUrl(flight: string) {
   return `https://www.google.com/search?q=${encodeURIComponent(`${flight} flight status`)}`;
 }
+
+/** `ridv login` codes: 48 hex chars, pasted from the web page into the terminal. Spaces/dashes and case are ignored. */
+export function normalizeLoginCode(input: string): string | null {
+  const code = input.replace(/[\s-]/g, "").toLowerCase();
+  return /^[0-9a-f]{48}$/.test(code) ? code : null;
+}
+
+/**
+ * Where the handoff lives: cliLogins/{SHA-256("ridv-cli-login:" + code)}. The code itself never reaches the
+ * server or a URL, so a link someone sends you can't log them in. Must match bin/ridv.mjs `loginLookup`.
+ */
+export async function cliLoginLookup(code: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`ridv-cli-login:${code}`));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}

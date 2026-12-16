@@ -10,13 +10,42 @@ service cloud.firestore {
       return signedIn() && request.auth.uid == userId;
     }
 
-    // `ridv login` handoff slots, keyed by a random 32+ char code only the CLI and the browser know.
-    // Create-only, own uid only, expiring within 15 min; anyone holding the code may read it until it
-    // expires, and delete it (no listing). The CLI deletes it after reading. TTL policies need billing,
-    // so instead an expired slot simply becomes unreadable.
+    // Shape/size guards. Every writable doc lists its keys and bounds its strings, so a signed-in stranger can't
+    // fill the free tier's 1 GiB with junk documents. (Rules can't loop: list/map entries are counted, not sized.)
+    function optStr(d, key, max) {
+      return !(key in d) || (d[key] is string && d[key].size() <= max);
+    }
+    function optNum(d, key) {
+      return !(key in d) || (d[key] is number && d[key] >= 0 && d[key] < 1000000000000);
+    }
+    function optTime(d, key) {
+      return !(key in d) || d[key] is timestamp;
+    }
+
+    // users/{uid}/expenses: written by the web app, SplitPage (your share) and the ridv CLI (client createdAt).
+    function validExpense(d) {
+      return d.keys().hasOnly(['title', 'merchant', 'amount', 'currency', 'categoryId', 'paymentMethod', 'notes', 'expenseDate', 'createdAt'])
+        && d.title is string && d.title.size() > 0 && d.title.size() <= 200
+        && d.amount is number && d.amount > 0 && d.amount < 1000000000000
+        && d.expenseDate is timestamp
+        && optStr(d, 'merchant', 200) && optStr(d, 'currency', 8) && optStr(d, 'categoryId', 64)
+        && optStr(d, 'paymentMethod', 40) && optStr(d, 'notes', 2000) && optTime(d, 'createdAt');
+    }
+
+    function validCategory(d) {
+      return d.keys().hasOnly(['name', 'color', 'budget', 'createdAt'])
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 40
+        && optStr(d, 'color', 32) && optNum(d, 'budget') && optTime(d, 'createdAt');
+    }
+
+    // `ridv login` handoff slots. The signed-in web page makes a random 192-bit code, shows it to the user, and
+    // writes its token at cliLogins/{SHA-256(code)}; the user pastes the code into the CLI. The code never appears
+    // in a URL, so a link can't phish a session. Create-only, own uid only, expiring within 15 min; anyone holding
+    // the id may read it until it expires, and delete it (no listing). The CLI deletes it after reading. TTL
+    // policies need billing, so instead an expired slot simply becomes unreadable.
     match /cliLogins/{code} {
       allow create: if signedIn()
-        && code.matches('^[0-9a-f]{48}$')
+        && code.matches('^[0-9a-f]{64}$')
         && request.resource.data.keys().hasOnly(['uid', 'email', 'refreshToken', 'expireAt'])
         && request.resource.data.keys().hasAll(['uid', 'email', 'refreshToken', 'expireAt'])
         && request.resource.data.uid == request.auth.uid
@@ -37,22 +66,52 @@ service cloud.firestore {
         && request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberUids;
     }
 
+    // ponytail: members/shares entries are counted (<= 50) but not sized; rules have no loops. App Check is the backstop.
+    function validGroup(d) {
+      return d.keys().hasOnly(['name', 'currency', 'createdBy', 'memberUids', 'members', 'autoAddShare', 'createdAt'])
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 80
+        && optStr(d, 'currency', 8) && optTime(d, 'createdAt')
+        && d.members is list && d.members.size() <= 50
+        && (!('autoAddShare' in d) || d.autoAddShare is bool);
+    }
+
+    function validGroupExpense(d) {
+      return d.keys().hasOnly(['title', 'amount', 'paidBy', 'splitMode', 'shares', 'date', 'createdBy', 'createdAt', 'personalExpenseId'])
+        && d.title is string && d.title.size() > 0 && d.title.size() <= 200
+        && d.amount is number && d.amount > 0 && d.amount < 1000000000000
+        && d.shares is map && d.shares.size() <= 50
+        && d.createdBy == request.auth.uid
+        && optStr(d, 'paidBy', 64) && optStr(d, 'splitMode', 16) && optStr(d, 'personalExpenseId', 64)
+        && optTime(d, 'date') && optTime(d, 'createdAt');
+    }
+
+    function validSettlement(d) {
+      return d.keys().hasOnly(['from', 'to', 'amount', 'date', 'createdBy', 'createdAt'])
+        && d.amount is number && d.amount > 0 && d.amount < 1000000000000
+        && d.createdBy == request.auth.uid
+        && optStr(d, 'from', 64) && optStr(d, 'to', 64) && optTime(d, 'date') && optTime(d, 'createdAt');
+    }
+
     match /groups/{groupId} {
       allow get, list: if signedIn() && request.auth.uid in resource.data.memberUids;
       allow create: if signedIn()
         && request.resource.data.createdBy == request.auth.uid
-        && request.resource.data.memberUids == [request.auth.uid];
+        && request.resource.data.memberUids == [request.auth.uid]
+        && validGroup(request.resource.data);
       allow update: if signedIn()
         && request.auth.uid in resource.data.memberUids
         && request.resource.data.createdBy == resource.data.createdBy
-        && request.resource.data.memberUids == resource.data.memberUids;
+        && request.resource.data.memberUids == resource.data.memberUids
+        && validGroup(request.resource.data);
       allow delete: if signedIn() && resource.data.createdBy == request.auth.uid;
 
       match /expenses/{expenseId} {
-        allow read, write: if isGroupMember(groupId);
+        allow read, delete: if isGroupMember(groupId);
+        allow create, update: if isGroupMember(groupId) && validGroupExpense(request.resource.data);
       }
       match /settlements/{settlementId} {
-        allow read, write: if isGroupMember(groupId);
+        allow read, delete: if isGroupMember(groupId);
+        allow create, update: if isGroupMember(groupId) && validSettlement(request.resource.data);
       }
     }
 
@@ -69,25 +128,32 @@ service cloud.firestore {
       return signedIn() && exists(/databases/$(database)/documents/trips/$(tripId)/members/$(request.auth.uid));
     }
 
-    function sealed(data) {
+    // Ciphertext size caps (base64 chars): trip meta is tiny, regular items small, notes up to the editor's limit.
+    function sealedMax(data, max) {
       return data.iv is string && data.iv.size() <= 24
-        && data.c is string && data.c.size() <= 100000;
+        && data.c is string && data.c.size() <= max;
     }
 
     // An encrypted item (person, expense, settlement, link): author + server time + ciphertext, nothing else.
-    function validItemCreate(tripId) {
+    function validItemCreate(tripId, max) {
       return isTripMember(tripId)
         && request.resource.data.keys().hasOnly(['by', 'createdAt', 'iv', 'c'])
         && request.resource.data.keys().hasAll(['by', 'createdAt', 'iv', 'c'])
         && request.resource.data.by == request.auth.uid
         && request.resource.data.createdAt == request.time
-        && sealed(request.resource.data);
+        && sealedMax(request.resource.data, max);
     }
 
-    function validItemUpdate(tripId) {
+    function validItemUpdate(tripId, max) {
       return isTripMember(tripId)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['iv', 'c'])
-        && sealed(request.resource.data);
+        && sealedMax(request.resource.data, max);
+    }
+
+    // Money records: only whoever added it, or the trip owner, may change or remove it (no edits in someone's name).
+    function authorOrOwner(tripId) {
+      return isTripMember(tripId)
+        && (resource.data.by == request.auth.uid || get(tripDoc(tripId)).data.owner == request.auth.uid);
     }
 
     match /tripCodes/{lookup} {
@@ -112,11 +178,11 @@ service cloud.firestore {
         && request.resource.data.keys().hasAll(['owner', 'createdAt', 'iv', 'c'])
         && request.resource.data.owner == request.auth.uid
         && request.resource.data.createdAt == request.time
-        && sealed(request.resource.data)
+        && sealedMax(request.resource.data, 4000)
         && existsAfter(/databases/$(database)/documents/trips/$(tripId)/members/$(request.auth.uid));
       allow update: if isTripMember(tripId)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['iv', 'c'])
-        && sealed(request.resource.data);
+        && sealedMax(request.resource.data, 4000);
       allow delete: if signedIn() && resource.data.owner == request.auth.uid;
 
       match /members/{memberId} {
@@ -140,30 +206,32 @@ service cloud.firestore {
       // Spelled out per collection: a {kind} wildcard would also match `members` and grant writes there.
       match /people/{itemId} {
         allow read, delete: if isTripMember(tripId);
-        allow create: if validItemCreate(tripId);
-        allow update: if validItemUpdate(tripId);
+        allow create: if validItemCreate(tripId, 16000);
+        allow update: if validItemUpdate(tripId, 16000);
       }
       match /expenses/{itemId} {
-        allow read, delete: if isTripMember(tripId);
-        allow create: if validItemCreate(tripId);
-        allow update: if validItemUpdate(tripId);
+        allow read: if isTripMember(tripId);
+        allow delete: if authorOrOwner(tripId);
+        allow create: if validItemCreate(tripId, 16000);
+        allow update: if authorOrOwner(tripId) && validItemUpdate(tripId, 16000);
       }
       match /settlements/{itemId} {
-        allow read, delete: if isTripMember(tripId);
-        allow create: if validItemCreate(tripId);
-        allow update: if validItemUpdate(tripId);
+        allow read: if isTripMember(tripId);
+        allow delete: if authorOrOwner(tripId);
+        allow create: if validItemCreate(tripId, 16000);
+        allow update: if authorOrOwner(tripId) && validItemUpdate(tripId, 16000);
       }
       match /links/{itemId} {
         allow read, delete: if isTripMember(tripId);
-        allow create: if validItemCreate(tripId);
-        allow update: if validItemUpdate(tripId);
+        allow create: if validItemCreate(tripId, 16000);
+        allow update: if validItemUpdate(tripId, 16000);
       }
 
       // Keep-style notes and checklists (bucket lists). Any member may edit any note; last write wins.
       match /notes/{itemId} {
         allow read, delete: if isTripMember(tripId);
-        allow create: if validItemCreate(tripId);
-        allow update: if validItemUpdate(tripId);
+        allow create: if validItemCreate(tripId, 100000);
+        allow update: if validItemUpdate(tripId, 100000);
       }
 
       // Cover photo: an encrypted JPEG banner and a small square icon. Only the trip's creator sets them.
@@ -178,25 +246,32 @@ service cloud.firestore {
           && request.resource.data.by == request.auth.uid
           && request.resource.data.updatedAt == request.time
           && request.resource.data.iv is string && request.resource.data.iv.size() <= 24
-          && request.resource.data.c is string && request.resource.data.c.size() <= 900000;
+          && request.resource.data.c is string
+          && request.resource.data.c.size() <= (slot == 'banner' ? 900000 : 120000);
         allow delete: if signedIn() && get(tripDoc(tripId)).data.owner == request.auth.uid;
       }
     }
 
     match /users/{userId} {
-      allow read, write: if ownsUserDoc(userId);
+      // Nothing writes the account doc itself; only its subcollections hold data.
+      allow read: if ownsUserDoc(userId);
 
       match /categories/{categoryId} {
-        allow read, write: if ownsUserDoc(userId);
+        allow read, delete: if ownsUserDoc(userId);
+        allow create, update: if ownsUserDoc(userId) && validCategory(request.resource.data);
       }
 
       match /expenses/{expenseId} {
-        allow read, write: if ownsUserDoc(userId);
+        allow read, delete: if ownsUserDoc(userId);
+        allow create, update: if ownsUserDoc(userId) && validExpense(request.resource.data);
       }
 
       // Which trips this account belongs to (ids only; names live encrypted in the trip).
       match /trips/{tripId} {
-        allow read, write: if ownsUserDoc(userId);
+        allow read, delete: if ownsUserDoc(userId);
+        allow create, update: if ownsUserDoc(userId)
+          && request.resource.data.keys().hasOnly(['joinedAt'])
+          && request.resource.data.joinedAt is timestamp;
       }
     }
   }

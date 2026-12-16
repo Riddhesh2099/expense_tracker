@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fromFields, matchCategory, matchMember, matchPayment, parseAmount, parseDate, toFields, verificationCode } from "../bin/ridv.mjs";
+import { fromFields, matchCategory, matchMember, matchPayment, parseAmount, parseDate, toFields, normalizeLoginCode, loginLookup } from "../bin/ridv.mjs";
 
 test("matchMember: 'me' maps to your own member; names by exact/prefix; clear errors", () => {
   const members = [{ id: "1", name: "riddhesh", uid: "u1" }, { id: "2", name: "Bhavika" }, { id: "3", name: "Bharat" }];
@@ -18,8 +18,16 @@ test("toFields/fromFields round-trip nested groups (arrays of maps, share maps, 
   assert.deepEqual(toFields({ ok: true }), { ok: { booleanValue: true } });
 });
 
-test("verificationCode is the last 8 hex chars, grouped and upper-cased (same as the web page)", () => {
-  assert.equal(verificationCode("0".repeat(40) + "a1b2c3d4"), "A1B2-C3D4");
+test("login codes: pasted codes normalise; the CLI and the web page derive the same slot id", async () => {
+  const code = "a1b2c3d4".repeat(6);
+  assert.equal(normalizeLoginCode(" A1B2C3D4 a1b2c3d4-a1b2c3d4 a1b2c3d4 a1b2c3d4 a1b2c3d4\n"), code);
+  assert.equal(normalizeLoginCode("a1b2c3d4"), null, "too short");
+  assert.equal(normalizeLoginCode("z".repeat(48)), null, "not hex");
+  const { cliLoginLookup, normalizeLoginCode: webNormalize } = await import("../src/lib.ts");
+  assert.equal(await cliLoginLookup(code), loginLookup(code), "web and CLI must agree");
+  assert.match(loginLookup(code), /^[0-9a-f]{64}$/);
+  assert.notEqual(loginLookup(code), loginLookup("0".repeat(48)));
+  assert.equal(webNormalize(code.toUpperCase()), code);
 });
 
 const now = new Date(2026, 9, 18, 9, 30); // 18 Oct 2026, 09:30 local

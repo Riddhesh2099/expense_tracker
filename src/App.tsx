@@ -50,6 +50,7 @@ import {
 import { auth, db, hasFirebaseConfig, missingFirebaseConfig } from "./firebase";
 import {
   budgetStatus,
+  cliLoginLookup,
   dayLabel,
   expensesToCsv,
   formatInputDate,
@@ -1153,15 +1154,16 @@ function Hub({ user, monthTotal }: { user: User; monthTotal: number }) {
 }
 
 /**
- * `ridv login` handoff. The CLI generated a random code and polls cliLogins/{code}; authorizing writes this
- * browser's Firebase refresh token there. The CLI reads it once and deletes it; leftovers expire via TTL.
+ * `ridv login` handoff, reversed so a link can't be phished: this signed-in page generates a one-time code, stores
+ * this browser's Firebase refresh token at cliLogins/{SHA-256(code)} for 10 minutes, and shows the code. You paste
+ * it into the terminal; the CLI reads the slot once and deletes it. The code never appears in a URL.
  */
 function CliLogin({ user }: { user: User }) {
   if (isGuest) {
     return (
       <main className="auth-screen">
         <section className="auth-panel">
-          <h1>Authorize ridv</h1>
+          <h1>Connect ridv</h1>
           <p>You're in preview mode, which has no account. Exit the preview and sign in to use ridv.</p>
           <button onClick={() => exitGuestPreview(false)}>Exit preview</button>
         </section>
@@ -1172,68 +1174,67 @@ function CliLogin({ user }: { user: User }) {
 }
 
 function CliLoginPanel({ user }: { user: User }) {
-  const code = new URLSearchParams(window.location.search).get("code") ?? "";
-  const valid = /^[0-9a-f]{48}$/.test(code);
-  const verification = `${code.slice(-8, -4)}-${code.slice(-4)}`.toUpperCase();
-  const [typed, setTyped] = useState("");
-  // Typing the code from your own terminal is what stops a phishing link (someone else's code) from working.
-  const matches = typed.replace(/[^0-9a-f]/gi, "").toUpperCase() === verification.replace("-", "");
-  const [status, setStatus] = useState<"ask" | "busy" | "done">("ask");
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
   const [error, setError] = useState("");
 
-  async function authorize() {
-    if (!db || !matches) return;
-    setStatus("busy");
+  async function create() {
+    if (!db) return;
+    setBusy(true);
     setError("");
     try {
-      await setDoc(doc(db, "cliLogins", code), {
+      const next = [...crypto.getRandomValues(new Uint8Array(24))].map((b) => b.toString(16).padStart(2, "0")).join("");
+      await setDoc(doc(db, "cliLogins", await cliLoginLookup(next)), {
         uid: user.uid,
         email: user.email ?? "",
         refreshToken: user.refreshToken,
         expireAt: Timestamp.fromMillis(Date.now() + 10 * 60_000),
       });
-      setStatus("done");
+      setCode(next);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not authorize the CLI.");
-      setStatus("ask");
+      setError(caught instanceof Error ? caught.message : "Could not create a login code.");
+    } finally {
+      setBusy(false);
     }
+  }
+
+  async function copy() {
+    await navigator.clipboard.writeText(code);
+    setCopied(true);
   }
 
   return (
     <main className="auth-screen">
       <section className="auth-panel">
-        <h1>Authorize ridv</h1>
-        {!valid ? (
-          <p className="error">This link is missing a valid login code. Run `ridv login` again.</p>
-        ) : status === "done" ? (
-          <p>Done. Return to your terminal; you can close this tab.</p>
-        ) : (
+        <h1>Connect ridv</h1>
+        <p>
+          Let the <strong>ridv</strong> command-line tool on <strong>your own computer</strong> add and read expenses as{" "}
+          <strong>{user.email}</strong>.
+        </p>
+        <p className="error">
+          Anyone with this code can use your account for as long as they stay signed in. Never send it to anyone, and
+          never paste it anywhere except a terminal where you ran <code>ridv login</code> yourself.
+        </p>
+        {code ? (
           <>
-            <p>
-              Allow the <strong>ridv</strong> command-line tool to add and read expenses as <strong>{user.email}</strong>.
-            </p>
-            <p>
-              Type the code shown in <strong>your own</strong> terminal after running <code>ridv login</code>. If someone
-              sent you this link, close this tab.
-            </p>
-            <input
-              value={typed}
-              onChange={(event) => setTyped(event.target.value)}
-              placeholder="XXXX-XXXX"
-              autoComplete="off"
-              spellCheck={false}
-              aria-label="Code from your terminal"
-            />
-            {error && <p className="error">{error}</p>}
-            <button onClick={authorize} disabled={status === "busy" || !matches}>
+            <p>Paste this into your terminal within 10 minutes. It works once.</p>
+            <code className="trip-code">{code.match(/.{1,8}/g)?.join(" ")}</code>
+            <button onClick={copy}>
               <Check size={18} />
-              Authorize this computer
+              {copied ? "Copied" : "Copy code"}
             </button>
-            <a className="link-button" href="/">
-              Cancel
-            </a>
           </>
+        ) : (
+          <button onClick={create} disabled={busy}>
+            <Check size={18} />
+            {busy ? "Creating…" : "Create a login code"}
+          </button>
         )}
+        {error && <p className="error">{error}</p>}
+        <a className="link-button" href="/">
+          {code ? "Done" : "Cancel"}
+        </a>
       </section>
     </main>
   );

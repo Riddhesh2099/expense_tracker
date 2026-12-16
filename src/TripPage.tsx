@@ -20,7 +20,7 @@ import {
   Users,
 } from "lucide-react";
 import {
-  addDoc,
+  setDoc,
   collection,
   deleteDoc,
   doc,
@@ -182,8 +182,8 @@ async function saveCoverPhoto(tripId: string, key: CryptoKey, uid: string, file:
   if (file.size > 30_000_000) throw new Error("That file is over 30 MB. Pick a smaller photo.");
   const [banner, icon] = await Promise.all([toJpeg(file, 1600, 900), toJpeg(file, 160, 160, true)]);
   const batch = writeBatch(db);
-  batch.set(doc(db, "trips", tripId, "media", "banner"), { by: uid, updatedAt: serverTimestamp(), ...(await sealBytes(key, banner)) });
-  batch.set(doc(db, "trips", tripId, "media", "icon"), { by: uid, updatedAt: serverTimestamp(), ...(await sealBytes(key, icon)) });
+  batch.set(doc(db, "trips", tripId, "media", "banner"), { by: uid, updatedAt: serverTimestamp(), ...(await sealBytes(key, banner, `trips/${tripId}/media/banner`)) });
+  batch.set(doc(db, "trips", tripId, "media", "icon"), { by: uid, updatedAt: serverTimestamp(), ...(await sealBytes(key, icon, `trips/${tripId}/media/icon`)) });
   await batch.commit();
 }
 
@@ -200,7 +200,7 @@ function usePhoto(key: CryptoKey | null, tripId: string, slot: "banner" | "icon"
         let next: string | null = null;
         if (snap.exists()) {
           try {
-            next = URL.createObjectURL(new Blob([await openBytes(key, snap.data() as Sealed)], { type: "image/jpeg" }));
+            next = URL.createObjectURL(new Blob([await openBytes(key, snap.data() as Sealed, `trips/${tripId}/media/${slot}`)], { type: "image/jpeg" }));
           } catch {
             next = null;
           }
@@ -279,7 +279,7 @@ function TripList({ user }: { user: User }) {
       const key = await newTripKey();
       const lookup = await lookupId(tripCode);
       const batch = writeBatch(db);
-      batch.set(tripRef, { owner: user.uid, createdAt: serverTimestamp(), ...(await seal(key, { name: name.trim(), currency, ...(place && { place }) } satisfies TripMeta)) });
+      batch.set(tripRef, { owner: user.uid, createdAt: serverTimestamp(), ...(await seal(key, { name: name.trim(), currency, ...(place && { place }) } satisfies TripMeta, `trips/${tripRef.id}`)) });
       batch.set(doc(db, "trips", tripRef.id, "members", user.uid), { via: "owner", joinedAt: serverTimestamp() });
       batch.set(doc(db, "tripCodes", lookup), { tripId: tripRef.id, ...(await wrapTripKey(key, tripCode)) });
       batch.set(doc(db, "users", user.uid, "trips", tripRef.id), { joinedAt: serverTimestamp() });
@@ -288,10 +288,11 @@ function TripList({ user }: { user: User }) {
       // Separate write: rules check membership against the state before a batch, so this can't ride along.
       const me = firstName(user);
       if (me) {
-        await addDoc(collection(db, "trips", tripRef.id, "people"), {
+        const personRef = doc(collection(db, "trips", tripRef.id, "people"));
+        await setDoc(personRef, {
           by: user.uid,
           createdAt: serverTimestamp(),
-          ...(await seal(key, { name: me, uid: user.uid } satisfies Person)),
+          ...(await seal(key, { name: me, uid: user.uid } satisfies Person, personRef.path)),
         });
       }
       let photoFailed = false;
@@ -472,7 +473,7 @@ function TripCard({ tripId, uid }: { tripId: string; uid: string }) {
         const tripKey = await keyFor(tripId, code);
         const snap = await getDoc(doc(db!, "trips", tripId));
         if (!snap.exists()) throw new Error("gone");
-        const value = await open<TripMeta>(tripKey, snap.data() as Sealed);
+        const value = await open<TripMeta>(tripKey, snap.data() as Sealed, `trips/${tripId}`);
         if (alive) {
           setMeta(value);
           setKey(tripKey);
@@ -537,7 +538,7 @@ function useSealed<T>(key: CryptoKey | null, path: string, onError: (message: st
           snap.docs.map(async (d) => {
             const data = d.data();
             try {
-              return { ...(await open<T>(key, data as Sealed)), id: d.id, by: data.by as string, createdAt: toDate(data.createdAt) };
+              return { ...(await open<T>(key, data as Sealed, `${path}/${d.id}`)), id: d.id, by: data.by as string, createdAt: toDate(data.createdAt) };
             } catch {
               return null; // not decryptable with this key: skip rather than crash
             }
@@ -610,7 +611,7 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
       async (snap) => {
         if (!snap.exists()) return setError("This trip was deleted.");
         setOwner(snap.data()?.owner ?? "");
-        setMeta(await open<TripMeta>(key, snap.data() as Sealed));
+        setMeta(await open<TripMeta>(key, snap.data() as Sealed, `trips/${tripId}`));
       },
       (err) => setError(`You're not a member of this trip (${err.message}).`),
     );
@@ -644,13 +645,14 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
 
   async function addItem(kind: ItemKind, value: unknown) {
     if (!db || !key) return;
-    await addDoc(collection(db, "trips", tripId, kind), { by: user.uid, createdAt: serverTimestamp(), ...(await seal(key, value)) });
+    const ref = doc(collection(db, "trips", tripId, kind)); // id first: the ciphertext is bound to its path
+    await setDoc(ref, { by: user.uid, createdAt: serverTimestamp(), ...(await seal(key, value, ref.path)) });
   }
 
   // Re-encrypts the whole item; rules only let iv/c change, so author and createdAt stay as they were.
   async function updateItem(kind: ItemKind, id: string, value: unknown) {
     if (!db || !key) return;
-    await updateDoc(doc(db, "trips", tripId, kind, id), { ...(await seal(key, value)) });
+    await updateDoc(doc(db, "trips", tripId, kind, id), { ...(await seal(key, value, `trips/${tripId}/${kind}/${id}`)) });
   }
 
   async function removeItem(kind: ItemKind, id: string) {
@@ -660,7 +662,7 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
 
   async function saveMeta(next: TripMeta) {
     if (!db || !key) return;
-    await updateDoc(doc(db, "trips", tripId), { ...(await seal(key, next)) });
+    await updateDoc(doc(db, "trips", tripId), { ...(await seal(key, next, `trips/${tripId}`)) });
   }
 
   if (!key) {
@@ -731,8 +733,15 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
               ← Trips
             </a>
             <h1>{meta?.name ?? "…"}</h1>
-            <p>
-              End-to-end encrypted · {people.length} {people.length === 1 ? "person" : "people"}
+            <p className="trip-hero-meta">
+              End-to-end encrypted
+              <InfoTip label="What's encrypted">
+                Names, amounts, notes, links, photos and the destination are encrypted in your browser with the trip code;
+                our database only stores ciphertext. Not encrypted: who is in the trip (account ids), when things were
+                added, and how many there are. To show local weather, the destination is sent to Open-Meteo, and
+                exchange rates come from open.er-api.com.
+              </InfoTip>
+              · {people.length} {people.length === 1 ? "person" : "people"}
             </p>
             {weather && <WeatherWidget weather={weather} compact={Boolean(banner)} />}
           </div>
@@ -772,7 +781,7 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
       </header>
 
       {error && <p className="error banner">{error}</p>}
-      {isNew && <ShareCard code={code} highlight />}
+      {isNew && <ShareCard code={code} highlight={params.get("reset") === "1" ? "Access reset. Share the new code" : "Trip created. Share this code"} />}
       {!me && <JoinAsPerson suggested={firstName(user)} onAdd={(name) => addItem("people", { name, uid: user.uid } satisfies Person)} />}
 
       <section className="trip-layout">
@@ -785,6 +794,7 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
           currency={currency}
           rates={rates}
           meId={me?.id}
+          canRemove={(by) => by === user.uid || owner === user.uid}
           onAdd={addItem}
           onRemove={removeItem}
         />
@@ -794,7 +804,7 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
           <LinksCard links={links} onAdd={(link) => addItem("links", link)} onRemove={(id) => removeItem("links", id)} />
           <PeopleCard people={people} onAdd={(name) => addItem("people", { name } satisfies Person)} />
           {!isNew && <ShareCard code={code} />}
-          <TripDanger user={user} tripId={tripId} code={code} isOwner={owner === user.uid} />
+          <TripDanger user={user} tripId={tripId} code={code} tripKey={key} isOwner={owner === user.uid} />
         </div>
       </section>
 
@@ -879,6 +889,7 @@ function TripSplit({
   currency,
   rates,
   meId,
+  canRemove,
   onAdd,
   onRemove,
 }: {
@@ -890,6 +901,8 @@ function TripSplit({
   currency: string;
   rates: Rates | null;
   meId?: string;
+  /** Only whoever added an expense/payment, or the trip owner, can remove it (enforced by the rules too). */
+  canRemove: (by: string) => boolean;
   onAdd: (kind: "expenses" | "settlements", value: unknown) => Promise<void>;
   onRemove: (kind: "expenses" | "settlements", id: string) => Promise<void>;
 }) {
@@ -1020,18 +1033,20 @@ function TripSplit({
                     <strong className="expense-amount">{formatCurrency(e.amount, e.currency)}</strong>
                     {e.currency !== currency && inPreferred !== null && <span>≈ {money(inPreferred)}</span>}
                   </div>
-                  <div className="row-actions">
-                    <button
-                      className="icon-only ghost danger"
-                      onClick={async () =>
-                        (await confirmDialog({ title: `Delete "${e.title}"?`, body: "It's removed for everyone in the trip.", confirmLabel: "Delete", danger: true })) &&
-                        onRemove("expenses", e.id)
-                      }
-                      aria-label={`Delete ${e.title}`}
-                    >
-                      <Trash2 size={16} />
-                    </button>
-                  </div>
+                  {canRemove(e.by) && (
+                    <div className="row-actions">
+                      <button
+                        className="icon-only ghost danger"
+                        onClick={async () =>
+                          (await confirmDialog({ title: `Delete "${e.title}"?`, body: "It's removed for everyone in the trip.", confirmLabel: "Delete", danger: true })) &&
+                          onRemove("expenses", e.id)
+                        }
+                        aria-label={`Delete ${e.title}`}
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    </div>
+                  )}
                 </li>
               );
             })}
@@ -1046,9 +1061,11 @@ function TripSplit({
               {settlements.map((s) => (
                 <li key={s.id}>
                   {nameOf(s.from)} paid {nameOf(s.to)} {formatCurrency(s.amount, s.currency)} · {s.date}
-                  <button className="link-button" onClick={() => onRemove("settlements", s.id)}>
-                    undo
-                  </button>
+                  {canRemove(s.by) && (
+                    <button className="link-button" onClick={() => onRemove("settlements", s.id)}>
+                      undo
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>
@@ -1373,8 +1390,8 @@ function PeopleCard({ people, onAdd }: { people: Item<Person>[]; onAdd: (name: s
   );
 }
 
-function ShareCard({ code, highlight = false }: { code: string; highlight?: boolean }) {
-  const [shown, setShown] = useState(highlight);
+function ShareCard({ code, highlight }: { code: string; highlight?: string }) {
+  const [shown, setShown] = useState(Boolean(highlight));
   const [copied, setCopied] = useState("");
   const copy = async (what: string, value: string) => {
     await navigator.clipboard.writeText(value);
@@ -1385,7 +1402,7 @@ function ShareCard({ code, highlight = false }: { code: string; highlight?: bool
     <section className={`panel share-card ${highlight ? "highlight" : ""}`}>
       <div className="panel-title">
         <KeyRound size={18} />
-        <h2>{highlight ? "Trip created. Share this code" : "Invite friends"}</h2>
+        <h2>{highlight ?? "Invite friends"}</h2>
       </div>
       <p className="hint">
         Anyone with the code can join and read this trip. It's the only key: we can't see it or recover it, so keep a copy.
@@ -1408,8 +1425,73 @@ function ShareCard({ code, highlight = false }: { code: string; highlight?: bool
   );
 }
 
-function TripDanger({ user, tripId, code, isOwner }: { user: User; tripId: string; code: string; isOwner: boolean }) {
+const TRIP_ITEM_KINDS = ["people", "expenses", "settlements", "links", "notes"] as const;
+
+/**
+ * Owner-only "reset access": new code + new trip key, every document re-encrypted, everyone else removed, the old
+ * code deleted. Nobody can rejoin with an old link, and anything they copied stays under a key that's no longer used.
+ * One atomic batch, so a failure leaves the trip exactly as it was. Returns the new code.
+ * ponytail: one batch caps at 500 writes (~490 items); chunk it with a key-version marker if a trip outgrows that.
+ */
+async function resetTripAccess(user: User, tripId: string, oldCode: string, oldKey: CryptoKey) {
+  if (!db) throw new Error("Not connected.");
+  const newCode = newTripCode();
+  const newKey = await newTripKey();
+  const batch = writeBatch(db);
+  let writes = 0;
+  const rekey = async (path: string, data: Sealed) => {
+    batch.update(doc(db!, path), { ...(await seal(newKey, await open(oldKey, data, path), path)) });
+    writes++;
+  };
+
+  const trip = await getDoc(doc(db, "trips", tripId));
+  await rekey(`trips/${tripId}`, trip.data() as Sealed);
+  for (const kind of TRIP_ITEM_KINDS) {
+    for (const d of (await getDocs(collection(db, "trips", tripId, kind))).docs) await rekey(d.ref.path, d.data() as Sealed);
+  }
+  for (const d of (await getDocs(collection(db, "trips", tripId, "media"))).docs) {
+    const bytes = await openBytes(oldKey, d.data() as Sealed, d.ref.path);
+    batch.set(d.ref, { by: user.uid, updatedAt: serverTimestamp(), ...(await sealBytes(newKey, bytes, d.ref.path)) });
+    writes++;
+  }
+  for (const d of (await getDocs(collection(db, "trips", tripId, "members"))).docs) {
+    if (d.id !== user.uid) {
+      batch.delete(d.ref);
+      writes++;
+    }
+  }
+  batch.delete(doc(db, "tripCodes", await lookupId(oldCode)));
+  batch.set(doc(db, "tripCodes", await lookupId(newCode)), { tripId, ...(await wrapTripKey(newKey, newCode)) });
+  if (writes + 2 > 500) throw new Error("This trip is too big to reset in one go (over ~490 items).");
+  await batch.commit();
+  rememberCode(tripId, newCode);
+  return newCode;
+}
+
+function TripDanger({ user, tripId, code, tripKey, isOwner }: { user: User; tripId: string; code: string; tripKey: CryptoKey; isOwner: boolean }) {
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function resetAccess() {
+    const sure = await confirmDialog({
+      title: "Reset who can open this trip?",
+      body:
+        "Everyone except you is removed, and the current code and invite link stop working. You get a new code to " +
+        "share with the people who should stay. Use this if a link leaked or someone should no longer have access.",
+      confirmLabel: "Reset access",
+      danger: true,
+    });
+    if (!sure) return;
+    setBusy(true);
+    setError("");
+    try {
+      await resetTripAccess(user, tripId, code, tripKey);
+      window.location.assign(`/trip?t=${tripId}&new=1&reset=1`); // shows the new code to share
+    } catch (caught) {
+      setError(errorText(caught, "Couldn't reset access. Nothing was changed."));
+      setBusy(false);
+    }
+  }
 
   async function leave() {
     if (!db || !(await confirmDialog({ title: "Leave this trip?", body: "You can rejoin with the code.", confirmLabel: "Leave trip", danger: true }))) return;
@@ -1447,10 +1529,17 @@ function TripDanger({ user, tripId, code, isOwner }: { user: User; tripId: strin
   return (
     <div className="trip-danger">
       {isOwner ? (
-        <button className="link-button danger-link" onClick={destroy} disabled={busy}>
-          <Trash2 size={15} />
-          Delete trip
-        </button>
+        <>
+          <button className="link-button danger-link" onClick={resetAccess} disabled={busy}>
+            <KeyRound size={15} />
+            Reset access (new code)
+          </button>
+          <button className="link-button danger-link" onClick={destroy} disabled={busy}>
+            <Trash2 size={15} />
+            Delete trip
+          </button>
+          {error && <p className="error">{error}</p>}
+        </>
       ) : (
         <button className="link-button danger-link" onClick={leave} disabled={busy}>
           <LogOut size={15} />
