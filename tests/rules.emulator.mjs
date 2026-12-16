@@ -38,6 +38,20 @@ const slot = (uid, extra = {}) => ({
 // POST to the collection with ?documentId= is a pure create (fails if it exists).
 const create = (c, uid, fields) => call("POST", `cliLogins?documentId=${c}`, { uid, fields });
 
+// Realistic documents (the rules check keys, types and sizes).
+const now = () => ({ timestampValue: new Date().toISOString() });
+const personalExpense = (extra = {}) => ({
+  title: { stringValue: "Lunch" }, merchant: { stringValue: "" }, amount: { integerValue: "100" }, currency: { stringValue: "INR" },
+  categoryId: { stringValue: "c1" }, paymentMethod: { stringValue: "UPI" }, notes: { stringValue: "" }, expenseDate: now(), createdAt: now(),
+  ...extra,
+});
+const groupExpense = (uid, extra = {}) => ({
+  title: { stringValue: "Dinner" }, amount: { integerValue: "300" }, paidBy: { stringValue: "m1" }, splitMode: { stringValue: "equal" },
+  shares: { mapValue: { fields: { m1: { integerValue: "300" } } } }, date: now(), createdBy: { stringValue: uid }, createdAt: now(),
+  ...extra,
+});
+const settlement = (uid) => ({ from: { stringValue: "m1" }, to: { stringValue: "m2" }, amount: { integerValue: "50" }, date: now(), createdBy: { stringValue: uid } });
+
 test("cliLogins: signed-in user can create a slot for themselves only", async () => {
   assert.equal(await create(code("ok"), "alice", slot("alice")), 200);
   assert.equal(await create(code("other-uid"), "alice", slot("bob")), 403);
@@ -74,6 +88,7 @@ test("groups: creator-only in v1; others can't read, join, or touch expenses/set
   const uids = (...ids) => ({ arrayValue: { values: ids.map((stringValue) => ({ stringValue })) } });
   const group = (createdBy, memberUids) => ({
     name: { stringValue: "Goa" }, currency: { stringValue: "INR" }, createdBy: { stringValue: createdBy }, memberUids,
+    members: { arrayValue: { values: [] } }, autoAddShare: { booleanValue: false },
   });
   assert.equal(await call("POST", "groups?documentId=g1", { uid: "alice", fields: group("alice", uids("alice")) }), 200);
   assert.equal(await call("POST", "groups?documentId=g2", { uid: "alice", fields: group("alice", uids("alice", "bob")) }), 403, "can't add accounts yet");
@@ -83,13 +98,16 @@ test("groups: creator-only in v1; others can't read, join, or touch expenses/set
   assert.equal(await call("GET", "groups/g1"), 403);
   assert.equal(await call("PATCH", "groups/g1", { uid: "alice", fields: group("alice", uids("alice", "bob")) }), 403, "memberUids frozen");
   assert.equal(await call("PATCH", "groups/g1", { uid: "bob", fields: group("bob", uids("bob")) }), 403);
+  assert.equal(await call("POST", "groups?documentId=g4", { uid: "alice", fields: { ...group("alice", uids("alice")), junk: { stringValue: "x" } } }), 403, "unknown keys");
+  assert.equal(await call("POST", "groups?documentId=g5", { uid: "alice", fields: { ...group("alice", uids("alice")), name: { stringValue: "x".repeat(81) } } }), 403, "name cap");
 
-  const e = { amount: { integerValue: "300" }, paidBy: { stringValue: "m1" } };
-  assert.equal(await call("POST", "groups/g1/expenses?documentId=x1", { uid: "alice", fields: e }), 200);
+  assert.equal(await call("POST", "groups/g1/expenses?documentId=x1", { uid: "alice", fields: groupExpense("alice") }), 200);
   assert.equal(await call("GET", "groups/g1/expenses/x1", { uid: "bob" }), 403);
-  assert.equal(await call("POST", "groups/g1/expenses?documentId=x2", { uid: "bob", fields: e }), 403);
-  assert.equal(await call("POST", "groups/g1/settlements?documentId=s1", { uid: "alice", fields: e }), 200);
-  assert.equal(await call("POST", "groups/g1/settlements?documentId=s2", { uid: "bob", fields: e }), 403);
+  assert.equal(await call("POST", "groups/g1/expenses?documentId=x2", { uid: "bob", fields: groupExpense("bob") }), 403);
+  assert.equal(await call("POST", "groups/g1/expenses?documentId=x3", { uid: "alice", fields: groupExpense("alice", { title: { stringValue: "x".repeat(201) } }) }), 403, "title cap");
+  assert.equal(await call("POST", "groups/g1/expenses?documentId=x4", { uid: "alice", fields: groupExpense("alice", { blob: { stringValue: "x" } }) }), 403, "unknown keys");
+  assert.equal(await call("POST", "groups/g1/settlements?documentId=s1", { uid: "alice", fields: settlement("alice") }), 200);
+  assert.equal(await call("POST", "groups/g1/settlements?documentId=s2", { uid: "bob", fields: settlement("bob") }), 403);
 
   // The app lists "my groups" with array-contains; that query must be allowed for members.
   const res = await fetch(`${DOCS}:runQuery`, {
@@ -110,7 +128,7 @@ test("groups: creator-only in v1; others can't read, join, or touch expenses/set
 
 test("atomic commit (ridv split add): group expense + personal share land together, or neither does", async () => {
   const uids = { arrayValue: { values: [{ stringValue: "alice" }] } };
-  const group = { name: { stringValue: "Trip" }, createdBy: { stringValue: "alice" }, memberUids: uids };
+  const group = { name: { stringValue: "Trip" }, createdBy: { stringValue: "alice" }, memberUids: uids, members: { arrayValue: { values: [] } } };
   assert.equal(await call("POST", "groups?documentId=t1", { uid: "alice", fields: group }), 200);
   const db = `projects/${PROJECT}/databases/(default)/documents`;
   const commit = (uid, writes) =>
@@ -119,7 +137,10 @@ test("atomic commit (ridv split add): group expense + personal share land togeth
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenFor(uid)}` },
       body: JSON.stringify({
         writes: writes.map(([path, title]) => ({
-          update: { name: `${db}/${path}`, fields: { title: { stringValue: title } } },
+          update: {
+            name: `${db}/${path}`,
+            fields: path.startsWith("users/") ? personalExpense({ title: { stringValue: title } }) : groupExpense(uid, { title: { stringValue: title } }),
+          },
           currentDocument: { exists: false },
         })),
       }),
@@ -135,12 +156,28 @@ test("atomic commit (ridv split add): group expense + personal share land togeth
 });
 
 test("users/{uid}: only the owner can read and write", async () => {
-  const expense = { title: { stringValue: "Lunch" }, amount: { integerValue: "100" } };
-  assert.equal(await call("POST", "users/alice/expenses?documentId=e1", { uid: "alice", fields: expense }), 200);
+  assert.equal(await call("POST", "users/alice/expenses?documentId=e1", { uid: "alice", fields: personalExpense() }), 200);
   assert.equal(await call("GET", "users/alice/expenses/e1", { uid: "alice" }), 200);
   assert.equal(await call("GET", "users/alice/expenses/e1", { uid: "bob" }), 403);
   assert.equal(await call("GET", "users/alice/expenses/e1"), 403);
-  assert.equal(await call("POST", "users/alice/expenses?documentId=e2", { uid: "bob", fields: expense }), 403);
+  assert.equal(await call("POST", "users/alice/expenses?documentId=e2", { uid: "bob", fields: personalExpense() }), 403);
+});
+
+test("users/{uid}: shapes and sizes are bounded (no junk filling the free tier)", async () => {
+  const post = (path, fields) => call("POST", path, { uid: "carol", fields });
+  // The CLI writes integerValue/doubleValue amounts and a client createdAt; both must pass.
+  assert.equal(await post("users/carol/expenses?documentId=ok1", personalExpense({ amount: { doubleValue: 12.5 } })), 200);
+  assert.equal(await post("users/carol/expenses?documentId=b1", personalExpense({ notes: { stringValue: "x".repeat(2001) } })), 403, "notes cap");
+  assert.equal(await post("users/carol/expenses?documentId=b2", personalExpense({ title: { stringValue: "x".repeat(201) } })), 403, "title cap");
+  assert.equal(await post("users/carol/expenses?documentId=b3", personalExpense({ blob: { stringValue: "x" } })), 403, "unknown keys");
+  assert.equal(await post("users/carol/expenses?documentId=b4", personalExpense({ amount: { integerValue: "0" } })), 403, "amount > 0");
+  assert.equal(await post("users/carol/expenses?documentId=b5", personalExpense({ amount: { stringValue: "100" } })), 403, "amount is a number");
+  const category = (extra = {}) => ({ name: { stringValue: "Food" }, color: { stringValue: "#f97316" }, createdAt: now(), ...extra });
+  assert.equal(await post("users/carol/categories?documentId=c1", category({ budget: { integerValue: "5000" } })), 200);
+  assert.equal(await post("users/carol/categories?documentId=c2", category({ name: { stringValue: "x".repeat(41) } })), 403, "name cap");
+  assert.equal(await post("users/carol/categories?documentId=c3", category({ blob: { stringValue: "x" } })), 403, "unknown keys");
+  assert.equal(await post("users/carol/trips?documentId=t1", { joinedAt: now(), blob: { stringValue: "x" } }), 403, "trip list holds ids only");
+  assert.equal(await call("PATCH", "users/carol", { uid: "carol", fields: { blob: { stringValue: "x" } } }), 403, "account doc is read-only");
 });
 
 // ---------- trips (end-to-end encrypted; rules gate membership) ----------
@@ -317,4 +354,28 @@ test("users/{uid}/trips: own list only", async () => {
   const f = { joinedAt: { timestampValue: new Date().toISOString() } };
   assert.equal(await call("POST", "users/alice/trips?documentId=t1", { uid: "alice", fields: f }), 200);
   assert.equal(await call("GET", "users/alice/trips/t1", { uid: "bob" }), 403);
+});
+
+test("trip money records: only the author or the trip owner can change or remove them; item sizes are capped", async () => {
+  const T = "TripKKKKKKKKKKKKKKKK";
+  assert.equal(await createTrip("alice", T, hash("trip-k")), 200);
+  assert.equal(await join("bob", T, hash("trip-k")), 200);
+  assert.equal(await join("carl", T, hash("trip-k")), 200);
+  assert.equal(await addItem("bob", T, "expenses", "x1"), 200);
+  assert.equal(await addItem("bob", T, "settlements", "s1"), 200);
+  const edit = (uid, kind, id) =>
+    fetch(`${DOCS}/trips/${T}/${kind}/${id}?updateMask.fieldPaths=iv&updateMask.fieldPaths=c`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenFor(uid)}` },
+      body: JSON.stringify({ fields: env }),
+    }).then((r) => r.status);
+  assert.equal(await edit("carl", "expenses", "x1"), 403, "no rewriting someone else's expense");
+  assert.equal(await edit("carl", "settlements", "s1"), 403, "no forging someone else's payment");
+  assert.equal(await call("DELETE", `trips/${T}/expenses/x1`, { uid: "carl" }), 403);
+  assert.equal(await edit("bob", "expenses", "x1"), 200, "author edits");
+  assert.equal(await edit("alice", "settlements", "s1"), 200, "owner edits");
+  assert.equal(await call("DELETE", `trips/${T}/settlements/s1`, { uid: "bob" }), 200, "author removes");
+  assert.equal(await call("DELETE", `trips/${T}/expenses/x1`, { uid: "alice" }), 200, "owner removes");
+  assert.equal(await addItem("bob", T, "expenses", "big", { c: str("x".repeat(16_001)) }), 403, "item cap");
+  assert.equal(await addItem("bob", T, "notes", "n1", { c: str("x".repeat(60_000)) }), 200, "notes keep their larger cap");
 });

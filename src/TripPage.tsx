@@ -785,6 +785,7 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
           currency={currency}
           rates={rates}
           meId={me?.id}
+          canRemove={(by) => by === user.uid || owner === user.uid}
           onAdd={addItem}
           onRemove={removeItem}
         />
@@ -879,6 +880,7 @@ function TripSplit({
   currency,
   rates,
   meId,
+  canRemove,
   onAdd,
   onRemove,
 }: {
@@ -890,6 +892,8 @@ function TripSplit({
   currency: string;
   rates: Rates | null;
   meId?: string;
+  /** Only whoever added an expense/payment, or the trip owner, can remove it (enforced by the rules too). */
+  canRemove: (by: string) => boolean;
   onAdd: (kind: "expenses" | "settlements", value: unknown) => Promise<void>;
   onRemove: (kind: "expenses" | "settlements", id: string) => Promise<void>;
 }) {
@@ -1020,18 +1024,20 @@ function TripSplit({
                     <strong className="expense-amount">{formatCurrency(e.amount, e.currency)}</strong>
                     {e.currency !== currency && inPreferred !== null && <span>≈ {money(inPreferred)}</span>}
                   </div>
-                  <div className="row-actions">
-                    <button
-                      className="icon-only ghost danger"
-                      onClick={async () =>
-                        (await confirmDialog({ title: `Delete "${e.title}"?`, body: "It's removed for everyone in the trip.", confirmLabel: "Delete", danger: true })) &&
-                        onRemove("expenses", e.id)
-                      }
-                      aria-label={`Delete ${e.title}`}
-                    >
-                      <Trash2 size={16} />
-                    </button>
-                  </div>
+                  {canRemove(e.by) && (
+                    <div className="row-actions">
+                      <button
+                        className="icon-only ghost danger"
+                        onClick={async () =>
+                          (await confirmDialog({ title: `Delete "${e.title}"?`, body: "It's removed for everyone in the trip.", confirmLabel: "Delete", danger: true })) &&
+                          onRemove("expenses", e.id)
+                        }
+                        aria-label={`Delete ${e.title}`}
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    </div>
+                  )}
                 </li>
               );
             })}
@@ -1046,9 +1052,11 @@ function TripSplit({
               {settlements.map((s) => (
                 <li key={s.id}>
                   {nameOf(s.from)} paid {nameOf(s.to)} {formatCurrency(s.amount, s.currency)} · {s.date}
-                  <button className="link-button" onClick={() => onRemove("settlements", s.id)}>
-                    undo
-                  </button>
+                  {canRemove(s.by) && (
+                    <button className="link-button" onClick={() => onRemove("settlements", s.id)}>
+                      undo
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>
