@@ -87,7 +87,7 @@ test("the largest note the editor allows still fits the 100k-char rules cap once
     color: "purple",
     pinned: true,
   };
-  const sealed = await sealForSize(await newTripKey(), note);
+  const sealed = await sealForSize(await newTripKey(), note, "trips/T/notes/N");
   assert.ok(sealed.c.length < 100_000, `sealed size ${sealed.c.length}`);
 });
 
@@ -96,27 +96,43 @@ test("trip key round-trips through the code; a wrong code is rejected", async ()
   const key = await newTripKey();
   const stored = await wrapTripKey(key, code);
   const opened = await unwrapTripKey(stored, code);
-  const sealed = await seal(key, { name: "Goa", amount: 12.5 });
-  assert.deepEqual(await open(opened, sealed), { name: "Goa", amount: 12.5 });
+  const sealed = await seal(key, { name: "Goa", amount: 12.5 }, "trips/T");
+  assert.deepEqual(await open(opened, sealed, "trips/T"), { name: "Goa", amount: 12.5 });
   await assert.rejects(unwrapTripKey(stored, newTripCode()), /doesn't open/);
 });
 
 test("ciphertext hides the content and uses a fresh IV each time", async () => {
   const key = await newTripKey();
-  const a = await seal(key, { title: "Secret dinner" });
-  const b = await seal(key, { title: "Secret dinner" });
+  const a = await seal(key, { title: "Secret dinner" }, "trips/T/expenses/X");
+  const b = await seal(key, { title: "Secret dinner" }, "trips/T/expenses/X");
   assert.notEqual(a.c, b.c);
   assert.ok(!atob(a.c).includes("Secret"));
   const tampered = { ...a, c: btoa("x" + atob(a.c).slice(1)) };
-  await assert.rejects(open(key, tampered));
+  await assert.rejects(open(key, tampered, "trips/T/expenses/X"));
 });
 
 test("photo bytes round-trip and need the trip key", async () => {
   const key = await newTripKey();
   const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9]);
-  const sealed = await sealBytes(key, jpeg);
-  assert.deepEqual(await openBytes(key, sealed), jpeg);
-  await assert.rejects(openBytes(await newTripKey(), sealed));
+  const sealed = await sealBytes(key, jpeg, "trips/T/media/banner");
+  assert.deepEqual(await openBytes(key, sealed, "trips/T/media/banner"), jpeg);
+  await assert.rejects(openBytes(await newTripKey(), sealed, "trips/T/media/banner"));
+});
+
+test("a ciphertext is bound to its document: moving or replaying it elsewhere fails; legacy items still open", async () => {
+  const key = await newTripKey();
+  const settlement = await seal(key, { from: "a", to: "b", amount: 50 }, "trips/T/settlements/S1");
+  assert.deepEqual(await open(key, settlement, "trips/T/settlements/S1"), { from: "a", to: "b", amount: 50 });
+  await assert.rejects(open(key, settlement, "trips/T/expenses/S1"), "swapped into another collection");
+  await assert.rejects(open(key, settlement, "trips/T/settlements/S2"), "replayed into another document");
+  await assert.rejects(open(key, settlement, "trips/OTHER/settlements/S1"), "moved to another trip");
+  // Items sealed before binding existed (no additional data) still open under their path.
+  const { webcrypto } = await import("node:crypto");
+  const iv = webcrypto.getRandomValues(new Uint8Array(12));
+  const c = await webcrypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(JSON.stringify({ old: true })));
+  const b64 = (bytes: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new Uint8Array(bytes)));
+  const legacy = { iv: b64(iv), c: b64(c) };
+  assert.deepEqual(await open(key, legacy, "trips/T/expenses/OLD"), { old: true });
 });
 
 test("lookupId is a stable 64-hex hash that differs from the code", async () => {

@@ -20,7 +20,7 @@ import {
   Users,
 } from "lucide-react";
 import {
-  addDoc,
+  setDoc,
   collection,
   deleteDoc,
   doc,
@@ -182,8 +182,8 @@ async function saveCoverPhoto(tripId: string, key: CryptoKey, uid: string, file:
   if (file.size > 30_000_000) throw new Error("That file is over 30 MB. Pick a smaller photo.");
   const [banner, icon] = await Promise.all([toJpeg(file, 1600, 900), toJpeg(file, 160, 160, true)]);
   const batch = writeBatch(db);
-  batch.set(doc(db, "trips", tripId, "media", "banner"), { by: uid, updatedAt: serverTimestamp(), ...(await sealBytes(key, banner)) });
-  batch.set(doc(db, "trips", tripId, "media", "icon"), { by: uid, updatedAt: serverTimestamp(), ...(await sealBytes(key, icon)) });
+  batch.set(doc(db, "trips", tripId, "media", "banner"), { by: uid, updatedAt: serverTimestamp(), ...(await sealBytes(key, banner, `trips/${tripId}/media/banner`)) });
+  batch.set(doc(db, "trips", tripId, "media", "icon"), { by: uid, updatedAt: serverTimestamp(), ...(await sealBytes(key, icon, `trips/${tripId}/media/icon`)) });
   await batch.commit();
 }
 
@@ -200,7 +200,7 @@ function usePhoto(key: CryptoKey | null, tripId: string, slot: "banner" | "icon"
         let next: string | null = null;
         if (snap.exists()) {
           try {
-            next = URL.createObjectURL(new Blob([await openBytes(key, snap.data() as Sealed)], { type: "image/jpeg" }));
+            next = URL.createObjectURL(new Blob([await openBytes(key, snap.data() as Sealed, `trips/${tripId}/media/${slot}`)], { type: "image/jpeg" }));
           } catch {
             next = null;
           }
@@ -279,7 +279,7 @@ function TripList({ user }: { user: User }) {
       const key = await newTripKey();
       const lookup = await lookupId(tripCode);
       const batch = writeBatch(db);
-      batch.set(tripRef, { owner: user.uid, createdAt: serverTimestamp(), ...(await seal(key, { name: name.trim(), currency, ...(place && { place }) } satisfies TripMeta)) });
+      batch.set(tripRef, { owner: user.uid, createdAt: serverTimestamp(), ...(await seal(key, { name: name.trim(), currency, ...(place && { place }) } satisfies TripMeta, `trips/${tripRef.id}`)) });
       batch.set(doc(db, "trips", tripRef.id, "members", user.uid), { via: "owner", joinedAt: serverTimestamp() });
       batch.set(doc(db, "tripCodes", lookup), { tripId: tripRef.id, ...(await wrapTripKey(key, tripCode)) });
       batch.set(doc(db, "users", user.uid, "trips", tripRef.id), { joinedAt: serverTimestamp() });
@@ -288,10 +288,11 @@ function TripList({ user }: { user: User }) {
       // Separate write: rules check membership against the state before a batch, so this can't ride along.
       const me = firstName(user);
       if (me) {
-        await addDoc(collection(db, "trips", tripRef.id, "people"), {
+        const personRef = doc(collection(db, "trips", tripRef.id, "people"));
+        await setDoc(personRef, {
           by: user.uid,
           createdAt: serverTimestamp(),
-          ...(await seal(key, { name: me, uid: user.uid } satisfies Person)),
+          ...(await seal(key, { name: me, uid: user.uid } satisfies Person, personRef.path)),
         });
       }
       let photoFailed = false;
@@ -472,7 +473,7 @@ function TripCard({ tripId, uid }: { tripId: string; uid: string }) {
         const tripKey = await keyFor(tripId, code);
         const snap = await getDoc(doc(db!, "trips", tripId));
         if (!snap.exists()) throw new Error("gone");
-        const value = await open<TripMeta>(tripKey, snap.data() as Sealed);
+        const value = await open<TripMeta>(tripKey, snap.data() as Sealed, `trips/${tripId}`);
         if (alive) {
           setMeta(value);
           setKey(tripKey);
@@ -537,7 +538,7 @@ function useSealed<T>(key: CryptoKey | null, path: string, onError: (message: st
           snap.docs.map(async (d) => {
             const data = d.data();
             try {
-              return { ...(await open<T>(key, data as Sealed)), id: d.id, by: data.by as string, createdAt: toDate(data.createdAt) };
+              return { ...(await open<T>(key, data as Sealed, `${path}/${d.id}`)), id: d.id, by: data.by as string, createdAt: toDate(data.createdAt) };
             } catch {
               return null; // not decryptable with this key: skip rather than crash
             }
@@ -610,7 +611,7 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
       async (snap) => {
         if (!snap.exists()) return setError("This trip was deleted.");
         setOwner(snap.data()?.owner ?? "");
-        setMeta(await open<TripMeta>(key, snap.data() as Sealed));
+        setMeta(await open<TripMeta>(key, snap.data() as Sealed, `trips/${tripId}`));
       },
       (err) => setError(`You're not a member of this trip (${err.message}).`),
     );
@@ -644,13 +645,14 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
 
   async function addItem(kind: ItemKind, value: unknown) {
     if (!db || !key) return;
-    await addDoc(collection(db, "trips", tripId, kind), { by: user.uid, createdAt: serverTimestamp(), ...(await seal(key, value)) });
+    const ref = doc(collection(db, "trips", tripId, kind)); // id first: the ciphertext is bound to its path
+    await setDoc(ref, { by: user.uid, createdAt: serverTimestamp(), ...(await seal(key, value, ref.path)) });
   }
 
   // Re-encrypts the whole item; rules only let iv/c change, so author and createdAt stay as they were.
   async function updateItem(kind: ItemKind, id: string, value: unknown) {
     if (!db || !key) return;
-    await updateDoc(doc(db, "trips", tripId, kind, id), { ...(await seal(key, value)) });
+    await updateDoc(doc(db, "trips", tripId, kind, id), { ...(await seal(key, value, `trips/${tripId}/${kind}/${id}`)) });
   }
 
   async function removeItem(kind: ItemKind, id: string) {
@@ -660,7 +662,7 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
 
   async function saveMeta(next: TripMeta) {
     if (!db || !key) return;
-    await updateDoc(doc(db, "trips", tripId), { ...(await seal(key, next)) });
+    await updateDoc(doc(db, "trips", tripId), { ...(await seal(key, next, `trips/${tripId}`)) });
   }
 
   if (!key) {
