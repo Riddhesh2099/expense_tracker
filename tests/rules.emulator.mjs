@@ -380,3 +380,43 @@ test("trip money records: only the author or the trip owner can change or remove
   assert.equal(await addItem("bob", T, "expenses", "big", { c: str("x".repeat(16_001)) }), 403, "item cap");
   assert.equal(await addItem("bob", T, "notes", "n1", { c: str("x".repeat(60_000)) }), 200, "notes keep their larger cap");
 });
+
+test("trip access reset: owner re-keys everything in one batch, drops everyone else and the old code; old code can't rejoin", async () => {
+  const T = "TripLLLLLLLLLLLLLLLL";
+  const oldLookup = hash("trip-l-old");
+  const newLookup = hash("trip-l-new");
+  assert.equal(await createTrip("alice", T, oldLookup), 200);
+  assert.equal(await join("bob", T, oldLookup), 200);
+  assert.equal(await join("carl", T, oldLookup), 200);
+  const items = [];
+  for (let i = 0; i < 40; i++) {
+    const kind = ["people", "expenses", "settlements", "links", "notes"][i % 5];
+    const author = i % 2 ? "bob" : "alice";
+    assert.equal(await addItem(author, T, kind, `i${i}`), 200);
+    items.push(`${kind}/i${i}`);
+  }
+  const rekey = (path) => ({ update: { name: `${DB}/${path}`, fields: env }, updateMask: { fieldPaths: ["iv", "c"] } });
+  const commit = (uid, writes) =>
+    fetch(`${DOCS}:commit`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenFor(uid)}` },
+      body: JSON.stringify({ writes }),
+    }).then((r) => r.status);
+  const writes = [
+    rekey(`trips/${T}`),
+    ...items.map((p) => rekey(`trips/${T}/${p}`)),
+    { delete: `${DB}/trips/${T}/members/bob` },
+    { delete: `${DB}/trips/${T}/members/carl` },
+    { delete: `${DB}/tripCodes/${oldLookup}` },
+    {
+      update: { name: `${DB}/tripCodes/${newLookup}`, fields: { tripId: str(T), iv: str("aXY="), wrapped: str("d3JhcHBlZA==") } },
+      currentDocument: { exists: false },
+    },
+  ];
+  assert.equal(await commit("bob", writes), 403, "only the owner can reset access");
+  assert.equal(await commit("alice", writes), 200, "one batch: 40 items + members + codes");
+  assert.equal(await call("GET", `trips/${T}`, { uid: "bob" }), 403, "bob is out");
+  assert.equal(await join("bob", T, oldLookup), 403, "the old code can't bring him back");
+  assert.equal(await call("GET", `tripCodes/${oldLookup}`, { uid: "bob" }), 404);
+  assert.equal(await join("dana", T, newLookup), 200, "the new code works");
+});

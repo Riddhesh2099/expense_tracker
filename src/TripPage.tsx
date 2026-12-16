@@ -774,7 +774,7 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
       </header>
 
       {error && <p className="error banner">{error}</p>}
-      {isNew && <ShareCard code={code} highlight />}
+      {isNew && <ShareCard code={code} highlight={params.get("reset") === "1" ? "Access reset. Share the new code" : "Trip created. Share this code"} />}
       {!me && <JoinAsPerson suggested={firstName(user)} onAdd={(name) => addItem("people", { name, uid: user.uid } satisfies Person)} />}
 
       <section className="trip-layout">
@@ -797,7 +797,7 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
           <LinksCard links={links} onAdd={(link) => addItem("links", link)} onRemove={(id) => removeItem("links", id)} />
           <PeopleCard people={people} onAdd={(name) => addItem("people", { name } satisfies Person)} />
           {!isNew && <ShareCard code={code} />}
-          <TripDanger user={user} tripId={tripId} code={code} isOwner={owner === user.uid} />
+          <TripDanger user={user} tripId={tripId} code={code} tripKey={key} isOwner={owner === user.uid} />
         </div>
       </section>
 
@@ -1383,8 +1383,8 @@ function PeopleCard({ people, onAdd }: { people: Item<Person>[]; onAdd: (name: s
   );
 }
 
-function ShareCard({ code, highlight = false }: { code: string; highlight?: boolean }) {
-  const [shown, setShown] = useState(highlight);
+function ShareCard({ code, highlight }: { code: string; highlight?: string }) {
+  const [shown, setShown] = useState(Boolean(highlight));
   const [copied, setCopied] = useState("");
   const copy = async (what: string, value: string) => {
     await navigator.clipboard.writeText(value);
@@ -1395,7 +1395,7 @@ function ShareCard({ code, highlight = false }: { code: string; highlight?: bool
     <section className={`panel share-card ${highlight ? "highlight" : ""}`}>
       <div className="panel-title">
         <KeyRound size={18} />
-        <h2>{highlight ? "Trip created. Share this code" : "Invite friends"}</h2>
+        <h2>{highlight ?? "Invite friends"}</h2>
       </div>
       <p className="hint">
         Anyone with the code can join and read this trip. It's the only key: we can't see it or recover it, so keep a copy.
@@ -1418,8 +1418,73 @@ function ShareCard({ code, highlight = false }: { code: string; highlight?: bool
   );
 }
 
-function TripDanger({ user, tripId, code, isOwner }: { user: User; tripId: string; code: string; isOwner: boolean }) {
+const TRIP_ITEM_KINDS = ["people", "expenses", "settlements", "links", "notes"] as const;
+
+/**
+ * Owner-only "reset access": new code + new trip key, every document re-encrypted, everyone else removed, the old
+ * code deleted. Nobody can rejoin with an old link, and anything they copied stays under a key that's no longer used.
+ * One atomic batch, so a failure leaves the trip exactly as it was. Returns the new code.
+ * ponytail: one batch caps at 500 writes (~490 items); chunk it with a key-version marker if a trip outgrows that.
+ */
+async function resetTripAccess(user: User, tripId: string, oldCode: string, oldKey: CryptoKey) {
+  if (!db) throw new Error("Not connected.");
+  const newCode = newTripCode();
+  const newKey = await newTripKey();
+  const batch = writeBatch(db);
+  let writes = 0;
+  const rekey = async (path: string, data: Sealed) => {
+    batch.update(doc(db!, path), { ...(await seal(newKey, await open(oldKey, data, path), path)) });
+    writes++;
+  };
+
+  const trip = await getDoc(doc(db, "trips", tripId));
+  await rekey(`trips/${tripId}`, trip.data() as Sealed);
+  for (const kind of TRIP_ITEM_KINDS) {
+    for (const d of (await getDocs(collection(db, "trips", tripId, kind))).docs) await rekey(d.ref.path, d.data() as Sealed);
+  }
+  for (const d of (await getDocs(collection(db, "trips", tripId, "media"))).docs) {
+    const bytes = await openBytes(oldKey, d.data() as Sealed, d.ref.path);
+    batch.set(d.ref, { by: user.uid, updatedAt: serverTimestamp(), ...(await sealBytes(newKey, bytes, d.ref.path)) });
+    writes++;
+  }
+  for (const d of (await getDocs(collection(db, "trips", tripId, "members"))).docs) {
+    if (d.id !== user.uid) {
+      batch.delete(d.ref);
+      writes++;
+    }
+  }
+  batch.delete(doc(db, "tripCodes", await lookupId(oldCode)));
+  batch.set(doc(db, "tripCodes", await lookupId(newCode)), { tripId, ...(await wrapTripKey(newKey, newCode)) });
+  if (writes + 2 > 500) throw new Error("This trip is too big to reset in one go (over ~490 items).");
+  await batch.commit();
+  rememberCode(tripId, newCode);
+  return newCode;
+}
+
+function TripDanger({ user, tripId, code, tripKey, isOwner }: { user: User; tripId: string; code: string; tripKey: CryptoKey; isOwner: boolean }) {
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function resetAccess() {
+    const sure = await confirmDialog({
+      title: "Reset who can open this trip?",
+      body:
+        "Everyone except you is removed, and the current code and invite link stop working. You get a new code to " +
+        "share with the people who should stay. Use this if a link leaked or someone should no longer have access.",
+      confirmLabel: "Reset access",
+      danger: true,
+    });
+    if (!sure) return;
+    setBusy(true);
+    setError("");
+    try {
+      await resetTripAccess(user, tripId, code, tripKey);
+      window.location.assign(`/trip?t=${tripId}&new=1&reset=1`); // shows the new code to share
+    } catch (caught) {
+      setError(errorText(caught, "Couldn't reset access. Nothing was changed."));
+      setBusy(false);
+    }
+  }
 
   async function leave() {
     if (!db || !(await confirmDialog({ title: "Leave this trip?", body: "You can rejoin with the code.", confirmLabel: "Leave trip", danger: true }))) return;
@@ -1457,10 +1522,17 @@ function TripDanger({ user, tripId, code, isOwner }: { user: User; tripId: strin
   return (
     <div className="trip-danger">
       {isOwner ? (
-        <button className="link-button danger-link" onClick={destroy} disabled={busy}>
-          <Trash2 size={15} />
-          Delete trip
-        </button>
+        <>
+          <button className="link-button danger-link" onClick={resetAccess} disabled={busy}>
+            <KeyRound size={15} />
+            Reset access (new code)
+          </button>
+          <button className="link-button danger-link" onClick={destroy} disabled={busy}>
+            <Trash2 size={15} />
+            Delete trip
+          </button>
+          {error && <p className="error">{error}</p>}
+        </>
       ) : (
         <button className="link-button danger-link" onClick={leave} disabled={busy}>
           <LogOut size={15} />
