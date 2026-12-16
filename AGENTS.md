@@ -64,6 +64,10 @@ the default cover when there's no photo and as a chip on top of one. Only today'
 Every ciphertext is bound to its document path (AES-GCM additional data, `seal(key, value, path)`), so new items
 get their id before encrypting (`setDoc` on `doc(collection(...))`). The owner's "Reset access" re-keys the whole trip
 in one batch (new code, everyone else removed); trip expenses/settlements are editable only by their author or owner.
+UPI settle-up: a person's UPI id (`Person.upi`) lives only inside the encrypted person record; only whoever added the
+person, or the owner, may change it (rules: `authorOrOwner` on people). "Pay via UPI" is a client-built `upi://pay` link
+shown only to the payer, INR only; the UI shows VPAs masked (`maskVpa`). Never put UPI ids in split groups (not
+encrypted), logs, CSVs or URLs. Packing-list templates are plain checklists from `PACKING_TEMPLATES` (`src/notes.ts`).
 Keep-style notes/checklists (bucket lists) live in `trips/{id}/notes` (`src/TripNotes.tsx`); saved on close, not per
 keystroke (one write per edit); any member edits any note, last write wins.
 

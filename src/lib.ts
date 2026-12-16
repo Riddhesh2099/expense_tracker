@@ -183,3 +183,23 @@ export function parseSharedPayment(text: string): SharedPayment {
   }
   return result;
 }
+
+/** A UPI address (VPA) like "name@okhdfc". */
+export function isValidVpa(input: string) {
+  return /^[a-zA-Z0-9._-]{2,256}@[a-zA-Z][a-zA-Z0-9.-]{1,64}$/.test(input.trim());
+}
+
+/** "ankit.k@okhdfc" -> "an•••@okhdfc": enough to recognise, not enough to copy off a screenshot. */
+export function maskVpa(vpa: string) {
+  const [name, handle] = vpa.split("@");
+  return `${name.slice(0, 2)}•••@${handle ?? ""}`;
+}
+
+/**
+ * A UPI deep link that opens the payer's UPI app pre-filled. Built on the device from the (encrypted) trip data;
+ * nothing is sent anywhere until the person confirms in their own UPI app, which shows the bank-verified payee name.
+ */
+export function upiPayUrl({ vpa, name, amount, note }: { vpa: string; name: string; amount: number; note: string }) {
+  const params = new URLSearchParams({ pa: vpa.trim(), pn: name.slice(0, 40), am: amount.toFixed(2), cu: "INR", tn: note.slice(0, 50) });
+  return `upi://pay?${params.toString()}`;
+}

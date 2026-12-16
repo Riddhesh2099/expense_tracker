@@ -35,13 +35,13 @@ import {
   writeBatch,
 } from "./store";
 import { db } from "./firebase";
-import { flightStatusUrl, formatInputDate, normalizeFlightNumber } from "./lib";
+import { flightStatusUrl, formatInputDate, isValidVpa, maskVpa, normalizeFlightNumber, upiPayUrl } from "./lib";
 import { balances, computeShares, formatCurrency, parseMoney, simplify } from "./split";
 import { cachedRates, COMMON_CURRENCIES, convert, fetchRates, RATES_SOURCE, rateOf, type Rates } from "./currency";
 import { NotesBoard, type TripNote } from "./TripNotes";
 import { PlacePicker, useTripWeather, WeatherWidget } from "./TripWeather";
 import type { Place } from "./weather";
-import { confirmDialog } from "./dialogs";
+import { confirmDialog, promptDialog } from "./dialogs";
 import { inCurrency, type Person, type TripExpense, tripExpensesToCsv } from "./tripReport";
 import { SpendingCard } from "./TripSpendingCard";
 
@@ -795,6 +795,7 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
           rates={rates}
           meId={me?.id}
           canRemove={(by) => by === user.uid || owner === user.uid}
+          tripName={meta?.name ?? "Trip"}
           onAdd={addItem}
           onRemove={removeItem}
         />
@@ -802,7 +803,12 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
           <SpendingCard tripId={tripId} people={people} expenses={expenses} currency={currency} rates={rates} />
           <Converter rates={rates} preferred={currency} syncing={syncing} onSync={sync} />
           <LinksCard links={links} onAdd={(link) => addItem("links", link)} onRemove={(id) => removeItem("links", id)} />
-          <PeopleCard people={people} onAdd={(name) => addItem("people", { name } satisfies Person)} />
+          <PeopleCard
+            people={people}
+            onAdd={(name) => addItem("people", { name } satisfies Person)}
+            canEdit={(by) => by === user.uid || owner === user.uid}
+            onSetUpi={(p, upi) => updateItem("people", p.id, { name: p.name, ...(p.uid && { uid: p.uid }), ...(upi && { upi }) } satisfies Person)}
+          />
           {!isNew && <ShareCard code={code} />}
           <TripDanger user={user} tripId={tripId} code={code} tripKey={key} isOwner={owner === user.uid} />
         </div>
@@ -890,6 +896,7 @@ function TripSplit({
   rates,
   meId,
   canRemove,
+  tripName,
   onAdd,
   onRemove,
 }: {
@@ -903,6 +910,7 @@ function TripSplit({
   meId?: string;
   /** Only whoever added an expense/payment, or the trip owner, can remove it (enforced by the rules too). */
   canRemove: (by: string) => boolean;
+  tripName: string;
   onAdd: (kind: "expenses" | "settlements", value: unknown) => Promise<void>;
   onRemove: (kind: "expenses" | "settlements", id: string) => Promise<void>;
 }) {
@@ -977,6 +985,20 @@ function TripSplit({
                 <span>
                   <strong>{nameOf(t.from)}</strong> pays <strong>{nameOf(t.to)}</strong> {money(t.amount)}
                 </span>
+                {(() => {
+                  // Only the payer sees it, only for INR (UPI's currency), only when the payee saved a UPI id.
+                  const payee = people.find((p) => p.id === t.to);
+                  if (t.from !== meId || currency !== "INR" || !payee?.upi || !isValidVpa(payee.upi)) return null;
+                  return (
+                    <a
+                      className="small-button upi-pay"
+                      href={upiPayUrl({ vpa: payee.upi, name: payee.name, amount: t.amount, note: tripName })}
+                      title={`Opens your UPI app to pay ${maskVpa(payee.upi)}. Check the name it shows before paying.`}
+                    >
+                      Pay via UPI
+                    </a>
+                  );
+                })()}
                 <button
                   className="ghost small-button"
                   onClick={() =>
@@ -1359,8 +1381,37 @@ function InfoTip({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function PeopleCard({ people, onAdd }: { people: Item<Person>[]; onAdd: (name: string) => Promise<void> }) {
+function PeopleCard({
+  people,
+  onAdd,
+  canEdit,
+  onSetUpi,
+}: {
+  people: Item<Person>[];
+  onAdd: (name: string) => Promise<void>;
+  /** Only whoever added a person, or the trip owner, may change their UPI id (so nobody can swap in their own). */
+  canEdit: (by: string) => boolean;
+  onSetUpi: (person: Item<Person>, upi: string | undefined) => Promise<void>;
+}) {
   const [name, setName] = useState("");
+
+  async function editUpi(person: Item<Person>) {
+    const input = await promptDialog({
+      title: `UPI id for ${person.name}`,
+      label: "UPI id, like name@okhdfc. Encrypted with the trip; leave empty to remove it.",
+      value: person.upi ?? "",
+      maxLength: 100,
+      confirmLabel: "Save",
+    });
+    if (input === null) return;
+    const upi = input.trim();
+    if (upi && !isValidVpa(upi)) {
+      await confirmDialog({ title: "That isn't a UPI id", body: "It should look like name@bank, for example ankit@okhdfc.", confirmLabel: "OK" });
+      return;
+    }
+    await onSetUpi(person, upi || undefined);
+  }
+
   return (
     <section className="panel">
       <div className="panel-title">
@@ -1368,11 +1419,19 @@ function PeopleCard({ people, onAdd }: { people: Item<Person>[]; onAdd: (name: s
         <h2>People</h2>
       </div>
       <div className="chip-row">
-        {people.map((p) => (
-          <span className="chip on static" key={p.id}>
-            {p.name}
-          </span>
-        ))}
+        {people.map((p) =>
+          canEdit(p.by) ? (
+            <button type="button" className="chip on" key={p.id} onClick={() => void editUpi(p)} title="Set UPI id for settle-up">
+              {p.name}
+              <span className="chip-note">{p.upi ? maskVpa(p.upi) : "+ UPI"}</span>
+            </button>
+          ) : (
+            <span className="chip on static" key={p.id}>
+              {p.name}
+              {p.upi && <span className="chip-note">{maskVpa(p.upi)}</span>}
+            </span>
+          ),
+        )}
       </div>
       <form
         className="category-form"

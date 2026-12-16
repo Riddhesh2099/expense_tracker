@@ -3,7 +3,8 @@
 import { convert, type Rates } from "./currency.ts";
 import { csvCell } from "./lib.ts";
 
-export type Person = { name: string; uid?: string };
+/** `upi` (a VPA) lives inside the encrypted person record, like everything else in a trip. */
+export type Person = { name: string; uid?: string; upi?: string };
 export type TripExpense = {
   title: string;
   amount: number; // as entered

@@ -204,10 +204,12 @@ service cloud.firestore {
       }
 
       // Spelled out per collection: a {kind} wildcard would also match `members` and grant writes there.
+      // People hold a UPI id for settle-up: only whoever added the person, or the owner, may change the record,
+      // so another member can't swap in their own UPI id to redirect payments.
       match /people/{itemId} {
         allow read, delete: if isTripMember(tripId);
         allow create: if validItemCreate(tripId, 16000);
-        allow update: if validItemUpdate(tripId, 16000);
+        allow update: if authorOrOwner(tripId) && validItemUpdate(tripId, 16000);
       }
       match /expenses/{itemId} {
         allow read: if isTripMember(tripId);

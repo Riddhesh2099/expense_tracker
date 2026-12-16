@@ -127,3 +127,19 @@ test("parseSharedPayment reads amount, payee, method and date from common SMS/UP
   assert.ok(!JSON.stringify(vpaOnly).includes("@"), "never returns the VPA itself");
   assert.deepEqual(parseSharedPayment("hello"), {});
 });
+
+test("UPI helpers: validate VPAs, mask them for display, build an encoded upi://pay link", async () => {
+  const { isValidVpa, maskVpa, upiPayUrl } = await import("../src/lib.ts");
+  assert.ok(isValidVpa("ankit.k@okhdfc"));
+  assert.ok(isValidVpa(" 9876543210@ybl "));
+  for (const bad of ["ankit", "@okhdfc", "a@1bank", "ankit@ok hdfc", "javascript:alert(1)@x", "a@b"]) assert.ok(!isValidVpa(bad), bad);
+  assert.equal(maskVpa("ankit.k@okhdfc"), "an•••@okhdfc");
+  const url = upiPayUrl({ vpa: "ankit.k@okhdfc", name: "Ankit & Co", amount: 840.5, note: "Goa 2027" });
+  assert.ok(url.startsWith("upi://pay?"));
+  const params = new URLSearchParams(url.slice("upi://pay?".length));
+  assert.equal(params.get("pa"), "ankit.k@okhdfc");
+  assert.equal(params.get("pn"), "Ankit & Co");
+  assert.equal(params.get("am"), "840.50");
+  assert.equal(params.get("cu"), "INR");
+  assert.equal(params.get("tn"), "Goa 2027");
+});

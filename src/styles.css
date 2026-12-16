@@ -2492,3 +2492,13 @@ a.link-chip:hover {
   max-width: 9.5rem;
   padding: 6px 8px;
 }
+
+.chip-note {
+  font-size: 0.75rem;
+  margin-left: 6px;
+  opacity: 0.75;
+}
+
+.upi-pay {
+  text-decoration: none;
+}

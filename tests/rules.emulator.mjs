@@ -420,3 +420,20 @@ test("trip access reset: owner re-keys everything in one batch, drops everyone e
   assert.equal(await call("GET", `tripCodes/${oldLookup}`, { uid: "bob" }), 404);
   assert.equal(await join("dana", T, newLookup), 200, "the new code works");
 });
+
+test("trip people (carry UPI ids): only whoever added the person, or the owner, can change them", async () => {
+  const T = "TripMMMMMMMMMMMMMMMM";
+  assert.equal(await createTrip("alice", T, hash("trip-m")), 200);
+  assert.equal(await join("bob", T, hash("trip-m")), 200);
+  assert.equal(await join("carl", T, hash("trip-m")), 200);
+  assert.equal(await addItem("bob", T, "people", "pb"), 200);
+  const edit = (uid) =>
+    fetch(`${DOCS}/trips/${T}/people/pb?updateMask.fieldPaths=iv&updateMask.fieldPaths=c`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenFor(uid)}` },
+      body: JSON.stringify({ fields: env }),
+    }).then((r) => r.status);
+  assert.equal(await edit("carl"), 403, "no swapping someone's UPI id");
+  assert.equal(await edit("bob"), 200, "the person's own record");
+  assert.equal(await edit("alice"), 200, "the owner");
+});
