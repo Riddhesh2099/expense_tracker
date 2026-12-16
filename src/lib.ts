@@ -150,3 +150,36 @@ export async function cliLoginLookup(code: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`ridv-cli-login:${code}`));
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
+
+export type SharedPayment = { amount?: number; merchant?: string; paymentMethod?: "UPI" | "Card"; date?: string };
+
+/**
+ * Reads a payment out of text shared into the app (a bank/UPI SMS, a UPI app's "paid" message). Runs only on the
+ * device. Returns just amount, merchant, method and date: never the raw text, which carries masked account numbers
+ * and the payee's VPA. A VPA ("truffles@okaxis") becomes its name part only.
+ */
+export function parseSharedPayment(text: string): SharedPayment {
+  const s = text.replace(/\s+/g, " ").trim();
+  const result: SharedPayment = {};
+  const amount = /(?:₹|\brs\.?|\binr)\s*([\d,]+(?:\.\d{1,2})?)/i.exec(s);
+  if (amount) {
+    const value = Number(amount[1].replace(/,/g, ""));
+    if (Number.isFinite(value) && value > 0) result.amount = value;
+  }
+  const payee = /\b(?:to|at)\s+(?:vpa\s+)?([A-Za-z0-9@][A-Za-z0-9 .&'@_-]{1,40}?)(?=\s+(?:on|using|via|ref|from|upi|for|by)\b|\s*[.,(;]\s|\s*[(;]|\.?$)/i.exec(s);
+  if (payee) {
+    let name = payee[1].trim();
+    if (name.includes("@")) name = name.split("@")[0].replace(/[._-]+/g, " "); // VPA: keep the name part only
+    name = name.replace(/\b(a\/?c|ac|account|card)\b.*$/i, "").trim();
+    if (name && !/^x+\d+$/i.test(name)) result.merchant = name.replace(/\b([a-z])/g, (c) => c.toUpperCase()).slice(0, 60);
+  }
+  if (/\b(upi|vpa)\b|@ok|@ybl|@paytm|@ibl|@axl/i.test(s)) result.paymentMethod = "UPI";
+  else if (/\bcard\b/i.test(s)) result.paymentMethod = "Card";
+  const date = /\b(\d{4})-(\d{2})-(\d{2})\b|\b(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})\b/.exec(s);
+  if (date) {
+    const [y, m, d] = date[1] ? [date[1], date[2], date[3]] : [date[6].length === 2 ? `20${date[6]}` : date[6], date[5], date[4]];
+    const iso = `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
+    if (!Number.isNaN(new Date(`${iso}T12:00:00`).getTime()) && Number(m) <= 12 && Number(d) <= 31) result.date = iso;
+  }
+  return result;
+}

@@ -116,6 +116,11 @@ Run lint, tests, rules tests and build before pushing. CI runs the same, plus `f
   Don't import them (or recharts) statically from `App.tsx`, and don't add recharts to `manualChunks`.
 - App Check (`src/firebase.ts`) turns on only when `VITE_RECAPTCHA_SITE_KEY` (reCAPTCHA v3) is set. Keep Firestore
   enforcement OFF in the console unless `ridv` gets an App Check debug token: the CLI's REST calls carry none.
+- Installable PWA: `public/manifest.webmanifest`, `public/icons/`, hand-written `public/sw.js` (app shell only, registered
+  in production builds; Firestore data is cached by Firestore's own persistent cache, not the SW). Expense writes don't
+  await the server ack, so they work offline. Sign-out goes through `signOutAndWipeDevice()` (wipes the offline cache).
+  Share target is **POST** on purpose: shared SMS text (account digits, VPAs) must never appear in a URL or hosting
+  log; the SW parks it in a one-shot cache entry, the page deletes it on read and keeps only `parseSharedPayment` fields.
 - Security headers live in `firebase.json`. CSP and COOP are **report-only** until verified against real sign-in
   (check DevTools console for violations, then rename to `Content-Security-Policy` / `Cross-Origin-Opener-Policy`).
   The CSP allows the one inline script in `index.html` by hash; `tests/csp.test.ts` fails if they drift.

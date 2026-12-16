@@ -1,7 +1,7 @@
 import { initializeApp } from "firebase/app";
 import { initializeAppCheck, ReCaptchaV3Provider } from "firebase/app-check";
-import { getAuth } from "firebase/auth";
-import { getFirestore } from "firebase/firestore";
+import { getAuth, signOut } from "firebase/auth";
+import { clearIndexedDbPersistence, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, terminate } from "firebase/firestore";
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -32,4 +32,16 @@ if (app && recaptchaSiteKey) {
   initializeAppCheck(app, { provider: new ReCaptchaV3Provider(recaptchaSiteKey), isTokenAutoRefreshEnabled: true });
 }
 export const auth = app ? getAuth(app) : null;
-export const db = app ? getFirestore(app) : null;
+// Persistent local cache: data you've seen opens offline, and writes made offline are queued on this device and
+// synced when the connection is back. The cache holds personal expenses in plaintext, so signing out wipes it (below).
+export const db = app ? initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) }) : null;
+
+/** Sign out AND wipe this device's offline copy of the data, so the next person on a shared device can't read it. */
+export async function signOutAndWipeDevice() {
+  if (auth) await signOut(auth);
+  if (db) {
+    await terminate(db);
+    await clearIndexedDbPersistence(db).catch(() => {}); // another tab still open: it's cleared on that tab's sign-out
+  }
+  window.location.assign("/"); // fresh Firestore instance on reload
+}
