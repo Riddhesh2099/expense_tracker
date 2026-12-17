@@ -28,3 +28,34 @@ export function noteProblem(note: { title: string; body: string; items: Checklis
   if (note.items?.some((i) => i.text.length > NOTE_LIMITS.itemText)) return `List items are up to ${NOTE_LIMITS.itemText} characters.`;
   return null;
 }
+
+/** One-tap packing checklists. Start from one, then edit like any checklist (it's encrypted like every note). */
+export const PACKING_TEMPLATES: Record<string, string[]> = {
+  Essentials: [
+    "ID / passport", "Phone + charger", "Power bank", "Wallet, cards and some cash", "House keys", "Medicines",
+    "Toothbrush and toiletries", "Sunglasses", "Water bottle", "Earphones",
+  ],
+  Beach: [
+    "Swimwear", "Sunscreen (SPF 50)", "Flip-flops", "Hat or cap", "Beach towel", "After-sun / aloe gel", "Dry bag",
+    "Light cotton clothes", "Insect repellent", "Waterproof phone pouch",
+  ],
+  "Trek / hike": [
+    "Trekking shoes (broken in)", "Rain jacket / poncho", "Thermal layer", "Woollen socks", "Backpack rain cover",
+    "Headlamp + spare batteries", "First-aid kit", "Energy snacks", "Trekking pole", "Water purification tablets",
+    "Cap and sunscreen", "Quick-dry towel",
+  ],
+  International: [
+    "Passport (6+ months valid) + visa", "Travel insurance", "Forex card / local cash", "Universal power adapter",
+    "Copies of documents (cloud + paper)", "Local SIM / eSIM", "Flight tickets", "Hotel bookings",
+    "Emergency contacts", "Pen for immigration forms",
+  ],
+  "Work trip": [
+    "Laptop + charger", "Company ID", "Formal outfit", "Notebook and pen", "HDMI / USB-C adapter", "Business cards",
+    "Receipts envelope (for claims)", "Presentation clicker",
+  ],
+  Weekend: ["Two outfits", "Sleepwear", "Toiletries", "Phone charger", "Comfortable shoes", "Light jacket", "Snacks for the road"],
+};
+
+export function packingChecklist(name: string): { title: string; items: ChecklistItem[] } {
+  return { title: `Packing: ${name}`, items: (PACKING_TEMPLATES[name] ?? []).map((text) => ({ id: newItemId(), text, done: false })) };
+}

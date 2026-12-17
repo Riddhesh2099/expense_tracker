@@ -105,3 +105,41 @@ test("normalizeFlightNumber accepts what people type and rejects the rest", asyn
   assert.equal(normalizeFlightNumber("hello world"), null);
   assert.equal(flightStatusUrl("6E2134"), "https://www.google.com/search?q=6E2134%20flight%20status");
 });
+
+test("parseSharedPayment reads amount, payee, method and date from common SMS/UPI texts (no raw text kept)", async () => {
+  const { parseSharedPayment } = await import("../src/lib.ts");
+  assert.deepEqual(
+    parseSharedPayment("Rs.450.00 debited from A/c XX1234 on 15-12-26 to VPA truffles@okaxis (UPI Ref No 123456789012)."),
+    { amount: 450, merchant: "Truffles", paymentMethod: "UPI", date: "2026-12-15" },
+  );
+  assert.deepEqual(parseSharedPayment("You've paid ₹1,250 to Swiggy using UPI"), { amount: 1250, merchant: "Swiggy", paymentMethod: "UPI" });
+  assert.deepEqual(
+    parseSharedPayment("INR 2,499.00 spent on HDFC Bank Card XX5678 at AMAZON on 2026-12-14. Avl bal INR 10,000"),
+    { amount: 2499, merchant: "AMAZON", paymentMethod: "Card", date: "2026-12-14" },
+  );
+  assert.deepEqual(
+    parseSharedPayment("Sent Rs.300.00 From HDFC Bank A/C x1234 To RAJESH KUMAR On 14/12/26 Ref 123456"),
+    { amount: 300, merchant: "RAJESH KUMAR", date: "2026-12-14" },
+  );
+  assert.deepEqual(parseSharedPayment("Paid ₹80 to Chai Point"), { amount: 80, merchant: "Chai Point" });
+  const vpaOnly = parseSharedPayment("₹120 sent to rahul.k-22@ybl");
+  assert.equal(vpaOnly.merchant, "Rahul K 22", "a VPA keeps only its name part");
+  assert.ok(!JSON.stringify(vpaOnly).includes("@"), "never returns the VPA itself");
+  assert.deepEqual(parseSharedPayment("hello"), {});
+});
+
+test("UPI helpers: validate VPAs, mask them for display, build an encoded upi://pay link", async () => {
+  const { isValidVpa, maskVpa, upiPayUrl } = await import("../src/lib.ts");
+  assert.ok(isValidVpa("ankit.k@okhdfc"));
+  assert.ok(isValidVpa(" 9876543210@ybl "));
+  for (const bad of ["ankit", "@okhdfc", "a@1bank", "ankit@ok hdfc", "javascript:alert(1)@x", "a@b"]) assert.ok(!isValidVpa(bad), bad);
+  assert.equal(maskVpa("ankit.k@okhdfc"), "an•••@okhdfc");
+  const url = upiPayUrl({ vpa: "ankit.k@okhdfc", name: "Ankit & Co", amount: 840.5, note: "Goa 2027" });
+  assert.ok(url.startsWith("upi://pay?"));
+  const params = new URLSearchParams(url.slice("upi://pay?".length));
+  assert.equal(params.get("pa"), "ankit.k@okhdfc");
+  assert.equal(params.get("pn"), "Ankit & Co");
+  assert.equal(params.get("am"), "840.50");
+  assert.equal(params.get("cu"), "INR");
+  assert.equal(params.get("tn"), "Goa 2027");
+});

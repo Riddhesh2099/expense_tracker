@@ -1,7 +1,7 @@
 // Keep-style notes and checklists (bucket lists) for a trip. Pure UI: the trip page encrypts and stores them.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { CheckSquare, NotebookPen, Pin, PinOff, Plus, Trash2, X } from "lucide-react";
-import { type ChecklistItem, newItemId, NOTE_LIMITS, noteProblem, toBody, toItems } from "./notes";
+import { type ChecklistItem, newItemId, NOTE_LIMITS, noteProblem, PACKING_TEMPLATES, packingChecklist, toBody, toItems } from "./notes";
 import { confirmDialog } from "./dialogs";
 
 export type TripNote = {
@@ -80,6 +80,7 @@ export function NotesBoard({
 
 function Composer({ onAdd }: { onAdd: (note: TripNote) => Promise<void> }) {
   const [expanded, setExpanded] = useState(false);
+  const templateId = useId();
   const [draft, setDraft] = useState<TripNote>({ title: "", body: "", items: null, color: "plain", pinned: false });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -125,6 +126,26 @@ function Composer({ onAdd }: { onAdd: (note: TripNote) => Promise<void> }) {
         >
           <CheckSquare size={18} />
         </button>
+        <label className="visually-hidden" htmlFor={templateId}>
+          Start a packing list
+        </label>
+        <select
+          id={templateId}
+          className="template-select"
+          value=""
+          onChange={(e) => {
+            if (!e.target.value) return;
+            setDraft({ ...draft, ...packingChecklist(e.target.value), body: "" });
+            setExpanded(true);
+          }}
+        >
+          <option value="">Packing list…</option>
+          {Object.keys(PACKING_TEMPLATES).map((name) => (
+            <option key={name} value={name}>
+              {name}
+            </option>
+          ))}
+        </select>
       </div>
     );
   }

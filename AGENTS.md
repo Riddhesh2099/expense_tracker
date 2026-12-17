@@ -64,6 +64,10 @@ the default cover when there's no photo and as a chip on top of one. Only today'
 Every ciphertext is bound to its document path (AES-GCM additional data, `seal(key, value, path)`), so new items
 get their id before encrypting (`setDoc` on `doc(collection(...))`). The owner's "Reset access" re-keys the whole trip
 in one batch (new code, everyone else removed); trip expenses/settlements are editable only by their author or owner.
+UPI settle-up: a person's UPI id (`Person.upi`) lives only inside the encrypted person record; only whoever added the
+person, or the owner, may change it (rules: `authorOrOwner` on people). "Pay via UPI" is a client-built `upi://pay` link
+shown only to the payer, INR only; the UI shows VPAs masked (`maskVpa`). Never put UPI ids in split groups (not
+encrypted), logs, CSVs or URLs. Packing-list templates are plain checklists from `PACKING_TEMPLATES` (`src/notes.ts`).
 Keep-style notes/checklists (bucket lists) live in `trips/{id}/notes` (`src/TripNotes.tsx`); saved on close, not per
 keystroke (one write per edit); any member edits any note, last write wins.
 
@@ -116,6 +120,11 @@ Run lint, tests, rules tests and build before pushing. CI runs the same, plus `f
   Don't import them (or recharts) statically from `App.tsx`, and don't add recharts to `manualChunks`.
 - App Check (`src/firebase.ts`) turns on only when `VITE_RECAPTCHA_SITE_KEY` (reCAPTCHA v3) is set. Keep Firestore
   enforcement OFF in the console unless `ridv` gets an App Check debug token: the CLI's REST calls carry none.
+- Installable PWA: `public/manifest.webmanifest`, `public/icons/`, hand-written `public/sw.js` (app shell only, registered
+  in production builds; Firestore data is cached by Firestore's own persistent cache, not the SW). Expense writes don't
+  await the server ack, so they work offline. Sign-out goes through `signOutAndWipeDevice()` (wipes the offline cache).
+  Share target is **POST** on purpose: shared SMS text (account digits, VPAs) must never appear in a URL or hosting
+  log; the SW parks it in a one-shot cache entry, the page deletes it on read and keeps only `parseSharedPayment` fields.
 - Security headers live in `firebase.json`. CSP and COOP are **report-only** until verified against real sign-in
   (check DevTools console for violations, then rename to `Content-Security-Policy` / `Cross-Origin-Opener-Policy`).
   The CSP allows the one inline script in `index.html` by hash; `tests/csp.test.ts` fails if they drift.

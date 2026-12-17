@@ -22,7 +22,6 @@ import {
   signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
-  signOut,
   type User,
 } from "firebase/auth";
 import {
@@ -47,7 +46,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { auth, db, hasFirebaseConfig, missingFirebaseConfig } from "./firebase";
+import { auth, db, hasFirebaseConfig, missingFirebaseConfig, signOutAndWipeDevice } from "./firebase";
 import {
   budgetStatus,
   cliLoginLookup,
@@ -58,6 +57,8 @@ import {
   groupByDay,
   isSameMonth,
   monthlyTotals,
+  parseSharedPayment,
+  type SharedPayment,
 } from "./lib";
 import { enterGuestPreview, exitGuestPreview, isGuest } from "./store";
 import { normalizeCode, pendingTripCode, setPendingTripCode } from "./tripCrypto";
@@ -109,6 +110,21 @@ function downloadCsv(expenses: Expense[], categories: Map<string, Category>) {
 // Guest preview: no Firebase account at all; data lives in this browser via src/localStore.ts.
 const GUEST_USER = { uid: "guest", email: null, displayName: "Guest", isAnonymous: true, refreshToken: "" } as unknown as User;
 
+/** navigator.onLine, kept current. */
+function useOnline() {
+  const [online, setOnline] = useState(() => navigator.onLine);
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine);
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    return () => {
+      window.removeEventListener("online", update);
+      window.removeEventListener("offline", update);
+    };
+  }, []);
+  return online;
+}
+
 export function App() {
   const [user, setUser] = useState<User | null>(isGuest ? GUEST_USER : null);
   const [authReady, setAuthReady] = useState(isGuest);
@@ -119,6 +135,23 @@ export function App() {
   const [pickedCategoryFilter, setCategoryFilter] = useState("all");
   const [sortKey, setSortKey] = useState<SortKey>("date-desc");
   const [editing, setEditing] = useState<Expense | null>(null);
+  const [shared, setShared] = useState<SharedPayment | null>(null);
+  const online = useOnline();
+
+  // A payment shared into the app (installed PWA share target): the service worker parked the text in a one-shot
+  // cache entry. Read it, delete it at once, and keep only the parsed fields (never the raw SMS).
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("shared") !== "1") return;
+    window.history.replaceState(null, "", "/expenses");
+    caches
+      .open("ridv-share")
+      .then(async (cache) => {
+        const response = await cache.match("/__shared");
+        await cache.delete("/__shared");
+        if (response) setShared(parseSharedPayment(await response.text()));
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (!auth || isGuest) return;
@@ -302,6 +335,11 @@ export function App() {
         </div>
         <TopbarActions />
       </header>
+      {!online && (
+        <p className="offline-banner" role="status">
+          You're offline. Expenses you add are saved on this device and sync when you're back online.
+        </p>
+      )}
 
       <section className="summary-grid">
         <Metric
@@ -321,11 +359,15 @@ export function App() {
 
       <section className="workspace">
         <ExpenseForm
-          key={editing?.id ?? "new"}
+          key={editing?.id ?? (shared ? "shared" : "new")}
           userId={user.uid}
           categories={categories}
           editing={editing}
-          onDone={() => setEditing(null)}
+          prefill={editing ? null : shared}
+          onDone={() => {
+            setEditing(null);
+            setShared(null);
+          }}
         />
         <div className="side-stack">
           <section className="panel budget-panel">
@@ -663,20 +705,23 @@ function ExpenseForm({
   userId,
   categories,
   editing,
+  prefill,
   onDone,
 }: {
   userId: string;
   categories: Category[];
   editing: Expense | null;
+  /** Fields parsed from a payment shared into the app; the person still reviews and saves. */
+  prefill?: SharedPayment | null;
   onDone: () => void;
 }) {
-  // Remounted via `key` when `editing` changes, so these initialisers always see the right expense.
-  const [title, setTitle] = useState(editing?.title ?? "");
-  const [merchant, setMerchant] = useState(editing?.merchant ?? "");
-  const [amount, setAmount] = useState(editing ? String(editing.amount) : "");
+  // Remounted via `key` when `editing`/`prefill` changes, so these initialisers always see the right values.
+  const [title, setTitle] = useState(editing?.title ?? prefill?.merchant ?? "");
+  const [merchant, setMerchant] = useState(editing?.merchant ?? prefill?.merchant ?? "");
+  const [amount, setAmount] = useState(editing ? String(editing.amount) : prefill?.amount ? String(prefill.amount) : "");
   const [pickedCategoryId, setPickedCategoryId] = useState(editing?.categoryId ?? "");
-  const [paymentMethod, setPaymentMethod] = useState(editing?.paymentMethod || "Card");
-  const [expenseDate, setExpenseDate] = useState(formatInputDate(editing?.expenseDate ?? new Date()));
+  const [paymentMethod, setPaymentMethod] = useState(editing?.paymentMethod || prefill?.paymentMethod || "Card");
+  const [expenseDate, setExpenseDate] = useState(editing ? formatInputDate(editing.expenseDate) : (prefill?.date ?? formatInputDate(new Date())));
   const [notes, setNotes] = useState(editing?.notes ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -703,22 +748,22 @@ function ExpenseForm({
       notes,
       expenseDate: Timestamp.fromDate(new Date(`${expenseDate}T12:00:00`)),
     };
-    try {
-      if (editing) {
-        await updateDoc(doc(db, "users", userId, "expenses", editing.id), fields);
-        onDone();
-        return;
-      }
-      await addDoc(collection(db, "users", userId, "expenses"), { ...fields, createdAt: serverTimestamp() });
-      setTitle("");
-      setMerchant("");
-      setAmount("");
-      setNotes("");
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not save the expense.");
-    } finally {
+    // Firestore applies the write locally at once (and queues it while offline), but its promise only settles when
+    // the server acknowledges. Don't block the form on that: report a rejection if one comes back, otherwise move on.
+    const failed = (caught: unknown) => setError(caught instanceof Error ? caught.message : "Could not save the expense.");
+    if (editing) {
+      updateDoc(doc(db, "users", userId, "expenses", editing.id), fields).catch(failed);
       setBusy(false);
+      onDone();
+      return;
     }
+    addDoc(collection(db, "users", userId, "expenses"), { ...fields, createdAt: serverTimestamp() }).catch(failed);
+    setTitle("");
+    setMerchant("");
+    setAmount("");
+    setNotes("");
+    setBusy(false);
+    if (prefill) onDone();
   }
 
   return (
@@ -727,6 +772,7 @@ function ExpenseForm({
         {editing ? <Pencil size={20} /> : <Plus size={20} />}
         <h2>{editing ? "Edit expense" : "Add expense"}</h2>
       </div>
+      {prefill && !editing && <p className="hint">Filled in from the payment you shared. Check it, pick a category, and save.</p>}
       {/* Visible labels above each control (placeholders alone vanish while typing). */}
       <div className="field-grid">
         <label className="field-label">
@@ -1055,7 +1101,7 @@ function TopbarActions() {
           Exit preview
         </button>
       ) : (
-        <button className="icon-text ghost" onClick={() => auth && signOut(auth)}>
+        <button className="icon-text ghost" onClick={() => void signOutAndWipeDevice()}>
           <LogOut size={18} />
           Sign out
         </button>

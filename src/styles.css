@@ -2476,3 +2476,29 @@ a.link-chip:hover {
 .trip-hero-meta .info-tip {
   margin: 0 6px 0 4px;
 }
+
+.offline-banner {
+  background: var(--row);
+  border: 1px dashed var(--border-strong);
+  border-radius: 12px;
+  color: var(--muted);
+  margin: 0 0 16px;
+  padding: 10px 14px;
+}
+
+.template-select {
+  border-radius: 10px;
+  font-size: 0.85rem;
+  max-width: 9.5rem;
+  padding: 6px 8px;
+}
+
+.chip-note {
+  font-size: 0.75rem;
+  margin-left: 6px;
+  opacity: 0.75;
+}
+
+.upi-pay {
+  text-decoration: none;
+}

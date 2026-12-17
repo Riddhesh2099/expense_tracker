@@ -165,3 +165,14 @@ test("convert and rateOf go through the USD base, 2 dp, null when a rate is miss
   assert.equal(convert(5, "XYZ", "INR", rates), null);
   assert.equal(rateOf("EUR", "INR", rates), 100);
 });
+
+test("packing templates: every template fits the note limits and starts unticked", async () => {
+  const { PACKING_TEMPLATES, packingChecklist, noteProblem, NOTE_LIMITS } = await import("../src/notes.ts");
+  for (const name of Object.keys(PACKING_TEMPLATES)) {
+    const { title, items } = packingChecklist(name);
+    assert.ok(items.length > 0 && items.length <= NOTE_LIMITS.items, name);
+    assert.ok(items.every((i) => !i.done && i.text.length <= NOTE_LIMITS.itemText), name);
+    assert.equal(noteProblem({ title, body: "", items }), null, name);
+    assert.equal(new Set(items.map((i) => i.id)).size, items.length, "unique item ids");
+  }
+});
