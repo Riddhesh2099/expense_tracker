@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guide for AI agents working in this repo or acting for its user. Humans: see README.md.
+Guide for AI agents working on this repo. Acting for the user via the `ridv` CLI: see agent.md. Humans: see README.md.
 
 ## What this is
 
@@ -14,38 +14,10 @@ A personal, mobile-first expense tracker (amounts in ₹), the first app of a pl
   (records DNS-only; keep the proxy off when adding a domain so Firebase can verify it and issue the cert).
 - `bin/ridv.mjs`: zero-dependency CLI so a person or an AI agent can add/list/delete expenses.
 
-## Adding expenses for the user (ridv)
+## Using `ridv` on the user's behalf
 
-When the user says something like "add ₹450 lunch at Truffles yesterday on UPI", run:
-
-```sh
-ridv add 450 Lunch -m Truffles -d yesterday -p upi -c food
-```
-
-- `ridv add <amount> <title...> [-c category] [-m merchant] [-d date] [-p payment] [-n notes] [--json]`
-  - amount: number, `₹` and commas allowed. date: `today` (default) | `yesterday` | `YYYY-MM-DD` | `DD-MM-YYYY`.
-  - payment: Card (default) | Cash | UPI | Bank transfer | Other. category: name or unique prefix (default Other).
-- `ridv categories` — run this first if the category is unclear; pick the closest, don't invent one.
-- `ridv list [-l N] [--json]` — recent expenses + this month's total. `ridv delete <id>` — undo (20-char id from add/list).
-- `ridv whoami` / `ridv login` / `ridv logout`. If a command says "Not logged in" or "session expired", tell the
-  user to run `ridv login` themselves — it opens the signed-in web page, which shows a one-time code they paste into
-  the terminal. Never try to complete it, and never ask for or handle that code.
-- Relative dates ("last Tuesday") aren't parsed: convert to `YYYY-MM-DD` yourself using today's date.
-- Don't guess the amount. If it's missing or ambiguous, ask. Echo back the `Added …` line so the user can check.
-- Use `--json` when you need to chain commands (e.g. keep the id for a possible undo).
-
-## Splitting group costs (ridv split)
-
-"Split 1200 dinner with Bhavika and Ankit in Goa, I paid" →
-`ridv split add 1200 Dinner -g goa -w "me,Bhavika,Ankit"` (paid-by defaults to the user; `--paid-by Ankit` otherwise).
-
-- `ridv split groups` · `ridv split new <name> -w "A,B" [--currency INR]` · `ridv split balances -g <group>` ·
-  `ridv split settle -g <group> --from A --to B [amount]` (amount defaults to the suggested settle-up).
-- CLI splits are equal only; exact/percent splits are on the web (`/split`). `-w` lists everyone in the split
-  (default: all members); "me" means the user. Groups/members match by name or unique prefix.
-- v1 groups are owned by their creator; other members are name-only (no account). If the group has
-  "add my share to Expenses" on (INR groups only), the user's share is also logged as a personal expense.
-- Maths lives in `src/split.ts` (minor-unit rounding, balances, greedy settle-up), shared by web + CLI.
+Adding/listing/splitting expenses for the user from a terminal: see **agent.md** (setup, commands, and the rules for
+acting as the user). The website deliberately doesn't mention `ridv`; keep it that way.
 
 ## Trips (web only)
 

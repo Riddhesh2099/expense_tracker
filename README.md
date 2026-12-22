@@ -18,16 +18,8 @@ and the old `expenses.ridventure.com` redirect there.
 
 ## ridv CLI (terminal / AI agents)
 
-```bash
-npm link                     # once, from this repo: puts `ridv` on your PATH (Node >= 24.2)
-ridv login                   # opens the browser; sign in, type the code shown, click Authorize
-ridv add 450 Lunch -m Truffles -d yesterday -p upi -c food
-ridv list                    # recent expenses + this month's total
-ridv delete <id>             # undo
-```
-
-`ridv` acts as the signed-in user under the same Firestore rules as the website; the session lives in
-`~/.config/ridv/credentials.json` (owner-only). See AGENTS.md for how AI agents should use it.
+`ridv` (`bin/ridv.mjs`) adds, lists and splits expenses from a terminal as the signed-in user. Setup and usage are in
+**agent.md**; the website doesn't advertise it.
 
 ## Local Setup
 

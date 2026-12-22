@@ -1157,13 +1157,7 @@ function Hub({ user, monthTotal }: { user: User; monthTotal: number }) {
         <TopbarActions />
       </header>
       <p className="hub-intro">
-        {isGuest ? (
-          <>Preview mode: no account, nothing leaves this browser. Sign in to save your data and use <code>ridv</code>.</>
-        ) : (
-          <>
-            Signed in as {user.email}. Everything here also works from the terminal or an AI agent via <code>ridv</code>.
-          </>
-        )}
+        {isGuest ? <>Preview mode: no account, nothing leaves this browser. Sign in to save your data.</> : <>Signed in as {user.email}.</>}
       </p>
       <section className="hub-tiles">
         <div className="hub-tile general">
