@@ -450,3 +450,13 @@ test("packing templates: two fixed slots per account, own only, bounded", async 
   assert.equal(await call("PATCH", "users/dana/packing/slot1", { uid: "dana", fields: t({ name: { stringValue: "x".repeat(41) } }) }), 403, "name cap");
   assert.equal(await call("DELETE", "users/dana/packing/slot1", { uid: "dana" }), 200);
 });
+
+test("personal trip budget: on your own trip-list entry only, numeric and bounded", async () => {
+  const entry = (extra = {}) => ({ joinedAt: now(), ...extra });
+  assert.equal(await call("POST", "users/finn/trips?documentId=T1", { uid: "finn", fields: entry() }), 200);
+  assert.equal(await call("PATCH", "users/finn/trips/T1", { uid: "finn", fields: entry({ budget: { integerValue: "25000" }, budgetCurrency: { stringValue: "INR" } }) }), 200);
+  assert.equal(await call("PATCH", "users/finn/trips/T1", { uid: "finn", fields: entry({ budget: { stringValue: "lots" } }) }), 403, "a number");
+  assert.equal(await call("PATCH", "users/finn/trips/T1", { uid: "finn", fields: entry({ budget: { integerValue: "-5" } }) }), 403, "not negative");
+  assert.equal(await call("PATCH", "users/finn/trips/T1", { uid: "finn", fields: entry({ budgetCurrency: { stringValue: "x".repeat(9) } }) }), 403, "currency cap");
+  assert.equal(await call("GET", "users/finn/trips/T1", { uid: "gail" }), 403, "nobody else sees your budget");
+});

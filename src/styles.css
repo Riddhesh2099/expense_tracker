@@ -2540,3 +2540,21 @@ a.link-chip:hover {
   color: var(--muted);
   text-decoration: line-through;
 }
+
+/* Personal trip budget (private): one slim line under the trip header. */
+.budget-line {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin: -4px 0 14px;
+}
+.budget-line meter {
+  flex: 1 1 160px;
+  height: 10px;
+  max-width: 360px;
+}
+.budget-line .over {
+  color: var(--danger);
+  font-weight: 600;
+}

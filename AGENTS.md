@@ -72,6 +72,9 @@ templates per account at `users/{uid}/packing/{slot1|slot2}` (fixed slot ids are
 not end-to-end encrypted, like personal expenses). "Pack now" ticks are per device; "Use for a trip" seals a
 checklist copy into that trip's notes. Built-in starters: `PACKING_TEMPLATES` (`src/notes.ts`). Trip-code helpers
 shared by trips and the kit live in `src/tripKeys.ts`.
+Personal trip budget: `budget` + `budgetCurrency` on the member's own `users/{uid}/trips/{tripId}` entry (private;
+never in the shared trip). The bar compares it with that member's share of trip spending (`spendingByPerson`).
+Joining a trip writes that entry only if it doesn't exist, so a rejoin never wipes the budget.
 Keep-style notes/checklists (bucket lists) live in `trips/{id}/notes` (`src/TripNotes.tsx`); saved on close, not per
 keystroke (one write per edit); any member edits any note, last write wins.
 

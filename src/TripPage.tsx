@@ -42,7 +42,7 @@ import { PlacePicker, useTripWeather, WeatherWidget } from "./TripWeather";
 import type { Place } from "./weather";
 import { confirmDialog, promptDialog } from "./dialogs";
 import { keyFor, rememberCode, savedCodes, type TripMeta } from "./tripKeys";
-import { inCurrency, type Person, type TripExpense, tripExpensesToCsv } from "./tripReport";
+import { inCurrency, type Person, spendingByPerson, type TripExpense, tripExpensesToCsv } from "./tripReport";
 import { SpendingCard } from "./TripSpendingCard";
 
 // The Spending view is the only part of a trip that charts, so it (and the chart library) loads on demand.
@@ -103,7 +103,9 @@ async function joinTrip(user: User, input: string) {
   }
   const batch = writeBatch(db);
   if (!alreadyMember) batch.set(doc(db, "trips", tripId, "members", user.uid), { via: lookup, joinedAt: serverTimestamp() });
-  batch.set(doc(db, "users", user.uid, "trips", tripId), { joinedAt: serverTimestamp() });
+  // Only list it if it isn't listed yet: the entry also holds your private budget for the trip.
+  const listed = doc(db, "users", user.uid, "trips", tripId);
+  if (!(await getDoc(listed)).exists()) batch.set(listed, { joinedAt: serverTimestamp() });
   await batch.commit();
   rememberCode(tripId, code);
   return tripId;
@@ -465,6 +467,16 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
   const banner = usePhoto(key, tripId, "banner");
   const icon = usePhoto(key, tripId, "icon");
   const weather = useTripWeather(meta?.place);
+  const [budget, setBudget] = useState<{ amount: number; currency: string } | null>(null);
+
+  // Your private budget for this trip lives on your own trip-list entry; other members never see it.
+  useEffect(() => {
+    if (!db) return;
+    return onSnapshot(doc(db, "users", user.uid, "trips", tripId), (snap) => {
+      const data = snap.data();
+      setBudget(data?.budget ? { amount: data.budget as number, currency: (data.budgetCurrency as string) || "INR" } : null);
+    });
+  }, [user.uid, tripId]);
 
   useEffect(() => {
     if (params.get("photo") === "failed") setError("The trip was created, but the cover photo couldn't be saved. Try another one.");
@@ -676,6 +688,17 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
       </header>
 
       {error && <p className="error banner">{error}</p>}
+      {me && (
+        <BudgetBar
+          budget={budget}
+          spent={spendingByPerson(people, expenses, currency, rates).rows.find((r) => r.id === me.id)?.share ?? 0}
+          currency={currency}
+          rates={rates}
+          onSet={(amount) =>
+            updateDoc(doc(db!, "users", user.uid, "trips", tripId), amount ? { budget: amount, budgetCurrency: currency } : { budget: 0 })
+          }
+        />
+      )}
       {isNew && <ShareCard code={code} highlight={params.get("reset") === "1" ? "Access reset. Share the new code" : "Trip created. Share this code"} />}
       {!me && <JoinAsPerson suggested={firstName(user)} onAdd={(name) => addItem("people", { name, uid: user.uid } satisfies Person)} />}
 
@@ -1341,6 +1364,71 @@ function PeopleCard({
         <button>Add</button>
       </form>
     </section>
+  );
+}
+
+/**
+ * Your own budget for the trip vs your share of the spending (not what you paid: what's yours). Private to you.
+ * A native <meter>: amber from 80%, red when over.
+ */
+function BudgetBar({
+  budget,
+  spent,
+  currency,
+  rates,
+  onSet,
+}: {
+  budget: { amount: number; currency: string } | null;
+  spent: number;
+  currency: string;
+  rates: Rates | null;
+  onSet: (amount: number) => Promise<void>;
+}) {
+  const money = (n: number) => formatCurrency(n, currency);
+  // Saved in the currency it was set in; shown in the trip's current preferred currency.
+  const limit = budget ? convert(budget.amount, budget.currency, currency, rates) : null;
+
+  async function edit() {
+    const input = await promptDialog({
+      title: "My budget for this trip",
+      label: `How much do you plan to spend, in ${currency}? Only you can see this. Leave empty to remove it.`,
+      value: limit ? String(Math.round(limit)) : "",
+      maxLength: 12,
+      confirmLabel: "Save",
+    });
+    if (input === null) return;
+    const amount = parseMoney(input || "0");
+    if (input.trim() && (!amount || amount <= 0)) {
+      await confirmDialog({ title: "That isn't an amount", body: "Enter a number like 25000.", confirmLabel: "OK" });
+      return;
+    }
+    await onSet(input.trim() ? amount! : 0);
+  }
+
+  if (!budget) {
+    return (
+      <p className="budget-line">
+        <button type="button" className="link-button" onClick={() => void edit()}>
+          Set my budget for this trip
+        </button>{" "}
+        <span className="hint">(only you see it)</span>
+      </p>
+    );
+  }
+  if (limit === null) return <p className="budget-line hint">Your budget is in {budget.currency}; sync rates to compare.</p>;
+  const left = limit - spent;
+  return (
+    <div className="budget-line">
+      <label htmlFor="my-budget">
+        <strong>My budget</strong> · {money(spent)} of {money(limit)} ·{" "}
+        <span className={left < 0 ? "over" : undefined}>{left >= 0 ? `${money(left)} left` : `${money(-left)} over`}</span>
+      </label>
+      {/* <meter> clamps to max, and a value exactly at `high` still reads amber: drop `high` below max when over. */}
+      <meter id="my-budget" min={0} max={limit} low={limit * 0.8} high={left < 0 ? limit * 0.99 : limit} optimum={0} value={Math.min(spent, limit)} />
+      <button type="button" className="link-button" onClick={() => void edit()}>
+        Edit
+      </button>
+    </div>
   );
 }
 

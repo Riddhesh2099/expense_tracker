@@ -282,9 +282,12 @@ service cloud.firestore {
       // Which trips this account belongs to (ids only; names live encrypted in the trip).
       match /trips/{tripId} {
         allow read, delete: if ownsUserDoc(userId);
+        // Plus this account's private budget for the trip (never visible to other members).
         allow create, update: if ownsUserDoc(userId)
-          && request.resource.data.keys().hasOnly(['joinedAt'])
-          && request.resource.data.joinedAt is timestamp;
+          && request.resource.data.keys().hasOnly(['joinedAt', 'budget', 'budgetCurrency'])
+          && request.resource.data.joinedAt is timestamp
+          && optNum(request.resource.data, 'budget')
+          && optStr(request.resource.data, 'budgetCurrency', 8);
       }
     }
   }
