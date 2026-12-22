@@ -35,6 +35,7 @@ import {
   Filter,
   KeyRound,
   LogOut,
+  Luggage,
   Plane,
   Wallet,
   Moon,
@@ -82,6 +83,7 @@ const UNCATEGORIZED_COLOR = "#94a3b8";
 const ExpenseCharts = lazy(() => import("./ExpenseCharts"));
 const SplitApp = lazy(() => import("./SplitPage").then((m) => ({ default: m.SplitApp })));
 const TripsApp = lazy(() => import("./TripPage").then((m) => ({ default: m.TripsApp })));
+const KitApp = lazy(() => import("./KitPage").then((m) => ({ default: m.KitApp })));
 
 function PageLoading() {
   return (
@@ -310,6 +312,13 @@ export function App() {
     return (
       <Suspense fallback={<PageLoading />}>
         <TripsApp user={user} />
+      </Suspense>
+    );
+  }
+  if (path === "/kit") {
+    return (
+      <Suspense fallback={<PageLoading />}>
+        <KitApp user={user} />
       </Suspense>
     );
   }
@@ -1193,6 +1202,18 @@ function Hub({ user, monthTotal }: { user: User; monthTotal: number }) {
             <li>End-to-end encrypted</li>
           </ul>
           <span className="hub-cta">Open trips →</span>
+        </a>
+        <a className="hub-tile kit" href="/kit">
+          <div className="hub-tile-head">
+            <span className="hub-tile-icon">
+              <Luggage size={22} />
+            </span>
+            <div>
+              <h2>Travel kit</h2>
+              <p>Flight tracker and your packing templates.</p>
+            </div>
+          </div>
+          <span className="hub-cta">Open kit →</span>
         </a>
       </section>
     </main>

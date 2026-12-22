@@ -12,7 +12,6 @@ import {
   KeyRound,
   LogOut,
   Plane,
-  PlaneTakeoff,
   Plus,
   RefreshCw,
   Trash2,
@@ -35,14 +34,15 @@ import {
   writeBatch,
 } from "./store";
 import { db } from "./firebase";
-import { flightStatusUrl, formatInputDate, isValidVpa, maskVpa, normalizeFlightNumber, upiPayUrl } from "./lib";
+import { formatInputDate, isValidVpa, maskVpa, upiPayUrl } from "./lib";
 import { balances, computeShares, formatCurrency, parseMoney, simplify } from "./split";
 import { cachedRates, COMMON_CURRENCIES, convert, fetchRates, RATES_SOURCE, rateOf, type Rates } from "./currency";
 import { NotesBoard, type TripNote } from "./TripNotes";
 import { PlacePicker, useTripWeather, WeatherWidget } from "./TripWeather";
 import type { Place } from "./weather";
 import { confirmDialog, promptDialog } from "./dialogs";
-import { inCurrency, type Person, type TripExpense, tripExpensesToCsv } from "./tripReport";
+import { keyFor, rememberCode, savedCodes, type TripMeta } from "./tripKeys";
+import { inCurrency, type Person, spendingByPerson, type TripExpense, tripExpensesToCsv } from "./tripReport";
 import { SpendingCard } from "./TripSpendingCard";
 
 // The Spending view is the only part of a trip that charts, so it (and the chart library) loads on demand.
@@ -66,36 +66,11 @@ import {
 
 // ---------- types (everything below lives encrypted inside {iv, c}) ----------
 
-type TripMeta = { name: string; currency: string; place?: Place };
+
 type TripSettlement = { from: string; to: string; amount: number; currency: string; date: string };
 type TripLink = { title: string; url: string };
 type Item<T> = T & { id: string; by: string; createdAt: Date };
 type ItemKind = "people" | "expenses" | "settlements" | "links" | "notes";
-
-// ---------- codes kept on this device (the server never sees them) ----------
-
-const CODES = "ridv-trip-codes";
-
-function savedCodes(): Record<string, string> {
-  try {
-    return JSON.parse(localStorage.getItem(CODES) ?? "{}");
-  } catch {
-    return {};
-  }
-}
-
-// ponytail: codes sit in localStorage (readable by any script on this origin); a passphrase-wrapped store
-// would survive XSS better, at the cost of typing a passphrase per device.
-function rememberCode(tripId: string, code: string | null) {
-  const all = savedCodes();
-  if (code) all[tripId] = code;
-  else delete all[tripId];
-  try {
-    localStorage.setItem(CODES, JSON.stringify(all));
-  } catch {
-    // storage blocked: the trip works until the tab closes
-  }
-}
 
 const inviteLink = (code: string) => `${window.location.origin}/join#${code}`;
 
@@ -109,13 +84,6 @@ function downloadCsv(name: string, csv: string) {
 }
 const toDate = (v: unknown) => (v instanceof Timestamp ? v.toDate() : new Date());
 const errorText = (caught: unknown, fallback: string) => (caught instanceof Error ? caught.message : fallback);
-
-async function keyFor(tripId: string, code: string) {
-  if (!db) throw new Error("Not connected.");
-  const snap = await getDoc(doc(db, "tripCodes", await lookupId(code)));
-  if (!snap.exists() || snap.data()?.tripId !== tripId) throw new Error("That code doesn't open this trip.");
-  return unwrapTripKey(snap.data() as { iv: string; wrapped: string }, code);
-}
 
 /** Join with a code: find the trip by the code's hash, prove the code by unwrapping the key, add membership. */
 async function joinTrip(user: User, input: string) {
@@ -135,7 +103,9 @@ async function joinTrip(user: User, input: string) {
   }
   const batch = writeBatch(db);
   if (!alreadyMember) batch.set(doc(db, "trips", tripId, "members", user.uid), { via: lookup, joinedAt: serverTimestamp() });
-  batch.set(doc(db, "users", user.uid, "trips", tripId), { joinedAt: serverTimestamp() });
+  // Only list it if it isn't listed yet: the entry also holds your private budget for the trip.
+  const listed = doc(db, "users", user.uid, "trips", tripId);
+  if (!(await getDoc(listed)).exists()) batch.set(listed, { joinedAt: serverTimestamp() });
   await batch.commit();
   rememberCode(tripId, code);
   return tripId;
@@ -239,9 +209,6 @@ function TripList({ user }: { user: User }) {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  // Which tile's form is open. Until they pick one, the new-trip form shows only when there are no trips yet.
-  const [chosen, setPanel] = useState<"new" | "flight" | null | undefined>();
-  const panel = chosen === undefined ? (trips.length ? null : "new") : chosen;
 
   useEffect(() => {
     if (!db) return;
@@ -347,32 +314,7 @@ function TripList({ user }: { user: User }) {
           )}
         </section>
         <div className="side-stack">
-          <div className="action-tiles">
-            <button
-              type="button"
-              className={`action-tile ${panel === "new" ? "active" : ""}`}
-              aria-expanded={panel === "new"}
-              aria-controls="trip-action-panel"
-              onClick={() => setPanel(panel === "new" ? null : "new")}
-            >
-              <Plus size={20} aria-hidden="true" />
-              <strong>New trip</strong>
-              <span>Start a shared, encrypted trip</span>
-            </button>
-            <button
-              type="button"
-              className={`action-tile ${panel === "flight" ? "active" : ""}`}
-              aria-expanded={panel === "flight"}
-              aria-controls="trip-action-panel"
-              onClick={() => setPanel(panel === "flight" ? null : "flight")}
-            >
-              <PlaneTakeoff size={20} aria-hidden="true" />
-              <strong>Track a flight</strong>
-              <span>Live status by flight number</span>
-            </button>
-          </div>
-          {panel === "new" && (
-            <form id="trip-action-panel" className="panel form-panel" onSubmit={create}>
+            <form className="panel form-panel" onSubmit={create}>
               <div className="panel-title">
                 <Plus size={18} />
                 <h2>New trip</h2>
@@ -392,8 +334,6 @@ function TripList({ user }: { user: User }) {
                 {busy ? "Creating…" : "Create trip"}
               </button>
             </form>
-          )}
-          {panel === "flight" && <TrackFlight id="trip-action-panel" />}
           <form className="panel form-panel" onSubmit={join}>
             <div className="panel-title">
               <KeyRound size={18} />
@@ -412,49 +352,6 @@ function TripList({ user }: { user: User }) {
         </div>
       </section>
     </main>
-  );
-}
-
-function TrackFlight({ id }: { id: string }) {
-  const [input, setInput] = useState("");
-  const [problem, setProblem] = useState("");
-
-  function track(event: FormEvent) {
-    event.preventDefault();
-    const flight = normalizeFlightNumber(input);
-    if (!flight) return setProblem("That doesn't look like a flight number. Try something like 6E 2134 or AI 101.");
-    setProblem("");
-    window.open(flightStatusUrl(flight), "_blank", "noopener,noreferrer");
-  }
-
-  return (
-    <form id={id} className="panel form-panel" onSubmit={track}>
-      <div className="panel-title">
-        <PlaneTakeoff size={18} />
-        <h2>Track a flight</h2>
-      </div>
-      <label className="field-label">
-        Flight number
-        <input
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder="e.g. 6E 2134"
-          autoComplete="off"
-          autoCapitalize="characters"
-          spellCheck={false}
-          required
-          aria-invalid={Boolean(problem)}
-          aria-describedby={`${id}-hint`}
-        />
-      </label>
-      <p id={`${id}-hint`} className={problem ? "error" : "hint"}>
-        {problem || "Opens today's live status (departure, arrival, delays, gate) in a new tab."}
-      </p>
-      <button>
-        <PlaneTakeoff size={18} />
-        Track
-      </button>
-    </form>
   );
 }
 
@@ -570,6 +467,16 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
   const banner = usePhoto(key, tripId, "banner");
   const icon = usePhoto(key, tripId, "icon");
   const weather = useTripWeather(meta?.place);
+  const [budget, setBudget] = useState<{ amount: number; currency: string } | null>(null);
+
+  // Your private budget for this trip lives on your own trip-list entry; other members never see it.
+  useEffect(() => {
+    if (!db) return;
+    return onSnapshot(doc(db, "users", user.uid, "trips", tripId), (snap) => {
+      const data = snap.data();
+      setBudget(data?.budget ? { amount: data.budget as number, currency: (data.budgetCurrency as string) || "INR" } : null);
+    });
+  }, [user.uid, tripId]);
 
   useEffect(() => {
     if (params.get("photo") === "failed") setError("The trip was created, but the cover photo couldn't be saved. Try another one.");
@@ -781,6 +688,17 @@ function TripView({ user, tripId }: { user: User; tripId: string }) {
       </header>
 
       {error && <p className="error banner">{error}</p>}
+      {me && (
+        <BudgetBar
+          budget={budget}
+          spent={spendingByPerson(people, expenses, currency, rates).rows.find((r) => r.id === me.id)?.share ?? 0}
+          currency={currency}
+          rates={rates}
+          onSet={(amount) =>
+            updateDoc(doc(db!, "users", user.uid, "trips", tripId), amount ? { budget: amount, budgetCurrency: currency } : { budget: 0 })
+          }
+        />
+      )}
       {isNew && <ShareCard code={code} highlight={params.get("reset") === "1" ? "Access reset. Share the new code" : "Trip created. Share this code"} />}
       {!me && <JoinAsPerson suggested={firstName(user)} onAdd={(name) => addItem("people", { name, uid: user.uid } satisfies Person)} />}
 
@@ -1446,6 +1364,71 @@ function PeopleCard({
         <button>Add</button>
       </form>
     </section>
+  );
+}
+
+/**
+ * Your own budget for the trip vs your share of the spending (not what you paid: what's yours). Private to you.
+ * A native <meter>: amber from 80%, red when over.
+ */
+function BudgetBar({
+  budget,
+  spent,
+  currency,
+  rates,
+  onSet,
+}: {
+  budget: { amount: number; currency: string } | null;
+  spent: number;
+  currency: string;
+  rates: Rates | null;
+  onSet: (amount: number) => Promise<void>;
+}) {
+  const money = (n: number) => formatCurrency(n, currency);
+  // Saved in the currency it was set in; shown in the trip's current preferred currency.
+  const limit = budget ? convert(budget.amount, budget.currency, currency, rates) : null;
+
+  async function edit() {
+    const input = await promptDialog({
+      title: "My budget for this trip",
+      label: `How much do you plan to spend, in ${currency}? Only you can see this. Leave empty to remove it.`,
+      value: limit ? String(Math.round(limit)) : "",
+      maxLength: 12,
+      confirmLabel: "Save",
+    });
+    if (input === null) return;
+    const amount = parseMoney(input || "0");
+    if (input.trim() && (!amount || amount <= 0)) {
+      await confirmDialog({ title: "That isn't an amount", body: "Enter a number like 25000.", confirmLabel: "OK" });
+      return;
+    }
+    await onSet(input.trim() ? amount! : 0);
+  }
+
+  if (!budget) {
+    return (
+      <p className="budget-line">
+        <button type="button" className="link-button" onClick={() => void edit()}>
+          Set my budget for this trip
+        </button>{" "}
+        <span className="hint">(only you see it)</span>
+      </p>
+    );
+  }
+  if (limit === null) return <p className="budget-line hint">Your budget is in {budget.currency}; sync rates to compare.</p>;
+  const left = limit - spent;
+  return (
+    <div className="budget-line">
+      <label htmlFor="my-budget">
+        <strong>My budget</strong> · {money(spent)} of {money(limit)} ·{" "}
+        <span className={left < 0 ? "over" : undefined}>{left >= 0 ? `${money(left)} left` : `${money(-left)} over`}</span>
+      </label>
+      {/* <meter> clamps to max, and a value exactly at `high` still reads amber: drop `high` below max when over. */}
+      <meter id="my-budget" min={0} max={limit} low={limit * 0.8} high={left < 0 ? limit * 0.99 : limit} optimum={0} value={Math.min(spent, limit)} />
+      <button type="button" className="link-button" onClick={() => void edit()}>
+        Edit
+      </button>
+    </div>
   );
 }
 
