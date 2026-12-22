@@ -268,6 +268,17 @@ service cloud.firestore {
         allow create, update: if ownsUserDoc(userId) && validExpense(request.resource.data);
       }
 
+      // Packing templates: at most two per account, as fixed slots (the slot id is the limit). Items are one per line.
+      match /packing/{slot} {
+        allow read, delete: if ownsUserDoc(userId);
+        allow create, update: if ownsUserDoc(userId)
+          && slot in ['slot1', 'slot2']
+          && request.resource.data.keys().hasOnly(['name', 'items', 'updatedAt'])
+          && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 40
+          && request.resource.data.items is string && request.resource.data.items.size() <= 12000
+          && optTime(request.resource.data, 'updatedAt');
+      }
+
       // Which trips this account belongs to (ids only; names live encrypted in the trip).
       match /trips/{tripId} {
         allow read, delete: if ownsUserDoc(userId);

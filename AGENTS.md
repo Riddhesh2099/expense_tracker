@@ -67,7 +67,11 @@ in one batch (new code, everyone else removed); trip expenses/settlements are ed
 UPI settle-up: a person's UPI id (`Person.upi`) lives only inside the encrypted person record; only whoever added the
 person, or the owner, may change it (rules: `authorOrOwner` on people). "Pay via UPI" is a client-built `upi://pay` link
 shown only to the payer, INR only; the UI shows VPAs masked (`maskVpa`). Never put UPI ids in split groups (not
-encrypted), logs, CSVs or URLs. Packing-list templates are plain checklists from `PACKING_TEMPLATES` (`src/notes.ts`).
+encrypted), logs, CSVs or URLs. Travel kit (`/kit`, `src/KitPage.tsx`, hub card): flight tracker + two packing
+templates per account at `users/{uid}/packing/{slot1|slot2}` (fixed slot ids are the limit; items are one per line,
+not end-to-end encrypted, like personal expenses). "Pack now" ticks are per device; "Use for a trip" seals a
+checklist copy into that trip's notes. Built-in starters: `PACKING_TEMPLATES` (`src/notes.ts`). Trip-code helpers
+shared by trips and the kit live in `src/tripKeys.ts`.
 Keep-style notes/checklists (bucket lists) live in `trips/{id}/notes` (`src/TripNotes.tsx`); saved on close, not per
 keystroke (one write per edit); any member edits any note, last write wins.
 

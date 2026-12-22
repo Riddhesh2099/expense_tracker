@@ -437,3 +437,16 @@ test("trip people (carry UPI ids): only whoever added the person, or the owner, 
   assert.equal(await edit("bob"), 200, "the person's own record");
   assert.equal(await edit("alice"), 200, "the owner");
 });
+
+test("packing templates: two fixed slots per account, own only, bounded", async () => {
+  const t = (extra = {}) => ({ name: { stringValue: "Beach" }, items: { stringValue: "Swimwear\nSunscreen" }, updatedAt: now(), ...extra });
+  assert.equal(await call("POST", "users/dana/packing?documentId=slot1", { uid: "dana", fields: t() }), 200);
+  assert.equal(await call("POST", "users/dana/packing?documentId=slot2", { uid: "dana", fields: t() }), 200);
+  assert.equal(await call("POST", "users/dana/packing?documentId=slot3", { uid: "dana", fields: t() }), 403, "only two slots");
+  assert.equal(await call("POST", "users/dana/packing?documentId=x1", { uid: "dana", fields: t() }), 403);
+  assert.equal(await call("GET", "users/dana/packing/slot1", { uid: "erin" }), 403, "private to the account");
+  assert.equal(await call("PATCH", "users/dana/packing/slot1", { uid: "dana", fields: t({ items: { stringValue: "x".repeat(12_001) } }) }), 403, "size cap");
+  assert.equal(await call("PATCH", "users/dana/packing/slot1", { uid: "dana", fields: t({ blob: { stringValue: "x" } }) }), 403, "unknown keys");
+  assert.equal(await call("PATCH", "users/dana/packing/slot1", { uid: "dana", fields: t({ name: { stringValue: "x".repeat(41) } }) }), 403, "name cap");
+  assert.equal(await call("DELETE", "users/dana/packing/slot1", { uid: "dana" }), 200);
+});

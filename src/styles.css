@@ -496,52 +496,6 @@ dialog::backdrop {
   gap: 16px;
 }
 
-/* Trips page: action tiles that open their form below (one at a time). */
-.action-tiles {
-  display: grid;
-  gap: 12px;
-  grid-template-columns: 1fr 1fr;
-}
-.action-tile {
-  align-content: start;
-  background: var(--grad-trip);
-  border: 0;
-  border-radius: 16px;
-  box-shadow: 0 10px 24px var(--shadow-strong);
-  color: #fff;
-  display: grid;
-  gap: 4px;
-  justify-items: start;
-  min-height: 118px;
-  padding: 16px;
-  text-align: left;
-}
-.action-tile + .action-tile {
-  background: var(--grad-general);
-}
-.action-tile strong {
-  font-size: 1.02rem;
-  margin-top: 8px;
-}
-.action-tile span {
-  font-size: 0.82rem;
-  font-weight: 500;
-  opacity: 0.88;
-}
-.action-tile.active {
-  outline: 3px solid rgba(255, 255, 255, 0.85);
-  outline-offset: -7px;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .action-tile {
-    transition: transform 0.15s ease, box-shadow 0.15s ease;
-  }
-  .action-tile:hover {
-    box-shadow: 0 14px 30px var(--shadow-strong);
-    transform: translateY(-2px);
-  }
-}
-
 .hint {
   color: var(--muted);
   font-size: 0.9rem;
@@ -900,6 +854,21 @@ textarea:focus-visible {
 
 .hub-tile.trip {
   background: var(--grad-trip);
+}
+
+/* Travel kit: a slim full-width bar under the two big tiles. */
+.hub-tile.kit {
+  align-items: center;
+  background: linear-gradient(135deg, #0d9488, #2563eb);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  grid-column: 1 / -1;
+  justify-content: space-between;
+  min-height: 0;
+}
+.hub-tile.kit .hub-cta {
+  margin-top: 0;
 }
 
 /* Both tiles lift: General is a <div> holding two links, Trips is itself a link. Mouse/trackpad only: on
@@ -2501,4 +2470,73 @@ a.link-chip:hover {
 
 .upi-pay {
   text-decoration: none;
+}
+
+.kit-slots {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+}
+.kit-slot {
+  align-content: start;
+  background: var(--row);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+}
+.kit-slot.empty {
+  border-style: dashed;
+  color: var(--muted);
+  justify-items: start;
+}
+.kit-slot.empty p {
+  margin: 0;
+}
+.kit-slot-head {
+  align-items: baseline;
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+}
+.kit-slot-head h3 {
+  margin: 0;
+}
+.kit-preview {
+  color: var(--muted);
+  font-size: 0.9rem;
+  margin: 0;
+}
+.kit-actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pack-list {
+  display: grid;
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.pack-list label {
+  align-items: center;
+  display: flex;
+  gap: 10px;
+  justify-content: flex-start;
+  text-align: left;
+}
+.pack-list input[type="checkbox"] {
+  accent-color: var(--accent);
+  flex: none;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  width: 18px;
+}
+.pack-list input:checked + span {
+  color: var(--muted);
+  text-decoration: line-through;
 }
