@@ -67,3 +67,54 @@ test("simplify settles everyone with no more than n-1 transfers and conserves mo
   assert.deepEqual(Object.values(after).map((v) => Math.round(v * 100)), [0, 0, 0]);
   assert.deepEqual(simplify({ a: 0, b: 0 }), []);
 });
+
+test("simplify finds the true minimum where greedy doesn't (A+5 B+6 C-5 D-3 E-3: 3 payments, not 4)", async () => {
+  const { simplify } = await import("../src/split.ts");
+  const net = { A: 5, B: 6, C: -5, D: -3, E: -3 };
+  const transfers = simplify(net);
+  assert.equal(transfers.length, 3);
+  assert.deepEqual(
+    [...transfers].sort((x, y) => x.from.localeCompare(y.from)),
+    [
+      { from: "C", to: "A", amount: 5 },
+      { from: "D", to: "B", amount: 3 },
+      { from: "E", to: "B", amount: 3 },
+    ],
+  );
+});
+
+test("property: simplify always settles everyone exactly, never with more payments than people - 1", async () => {
+  const { simplify } = await import("../src/split.ts");
+  for (let t = 0; t < 400; t++) {
+    const n = 2 + (t % 9);
+    const vals = Array.from({ length: n - 1 }, () => Math.round((Math.random() * 2000 - 1000) * 100) / 100);
+    vals.push(-Math.round(vals.reduce((a, b) => a + b, 0) * 100) / 100);
+    const net = Object.fromEntries(vals.map((v, i) => [`m${i}`, v]));
+    const left = { ...net };
+    const transfers = simplify(net);
+    for (const tr of transfers) {
+      assert.ok(tr.amount > 0);
+      left[tr.from] = Math.round((left[tr.from] + tr.amount) * 100) / 100;
+      left[tr.to] = Math.round((left[tr.to] - tr.amount) * 100) / 100;
+    }
+    assert.ok(Object.values(left).every((v) => Math.abs(v) < 0.005), JSON.stringify({ net, transfers }));
+    assert.ok(transfers.length <= Object.values(net).filter((v) => v !== 0).length - 1 || transfers.length === 0);
+  }
+});
+
+test("pairwiseDebts: per-expense debts netted per pair, settlements paid off against them", async () => {
+  const { pairwiseDebts } = await import("../src/split.ts");
+  const expenses = [
+    { amount: 300, paidBy: "a", shares: { a: 100, b: 100, c: 100 } }, // b->a 100, c->a 100
+    { amount: 150, paidBy: "b", shares: { a: 50, b: 50, c: 50 } }, // a->b 50, c->b 50
+  ];
+  assert.deepEqual(pairwiseDebts(expenses), [
+    { from: "c", to: "a", amount: 100 },
+    { from: "b", to: "a", amount: 50 },
+    { from: "c", to: "b", amount: 50 },
+  ]);
+  assert.deepEqual(pairwiseDebts(expenses, [{ from: "c", to: "a", amount: 100 }]), [
+    { from: "b", to: "a", amount: 50 },
+    { from: "c", to: "b", amount: 50 },
+  ]);
+});

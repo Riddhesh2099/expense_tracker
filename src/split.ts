@@ -82,14 +82,14 @@ export function balances(members: Member[], expenses: GroupExpense[], settlement
   return Object.fromEntries([...net].map(([id, minor]) => [id, fromMinor(minor)]));
 }
 
-/** Fewest-ish payments to settle up: greedily match the biggest debtor with the biggest creditor. */
-export function simplify(net: Record<string, number>): Transfer[] {
-  const creditors = Object.entries(net).map(([id, v]) => ({ id, minor: toMinor(v) })).filter((x) => x.minor > 0);
-  const debtors = Object.entries(net).map(([id, v]) => ({ id, minor: -toMinor(v) })).filter((x) => x.minor > 0);
+/** Greedy settle-up: match the biggest debtor with the biggest creditor until everyone is even. */
+function greedy(entries: { id: string; minor: number }[]): Transfer[] {
+  const creditors = entries.filter((x) => x.minor > 0).map((x) => ({ ...x }));
+  const debtors = entries.filter((x) => x.minor < 0).map((x) => ({ id: x.id, minor: -x.minor }));
   const transfers: Transfer[] = [];
   while (creditors.length && debtors.length) {
-    creditors.sort((a, b) => b.minor - a.minor);
-    debtors.sort((a, b) => b.minor - a.minor);
+    creditors.sort((a, b) => b.minor - a.minor || a.id.localeCompare(b.id));
+    debtors.sort((a, b) => b.minor - a.minor || a.id.localeCompare(b.id));
     const pay = Math.min(creditors[0].minor, debtors[0].minor);
     transfers.push({ from: debtors[0].id, to: creditors[0].id, amount: fromMinor(pay) });
     creditors[0].minor -= pay;
@@ -98,6 +98,75 @@ export function simplify(net: Record<string, number>): Transfer[] {
     if (!debtors[0].minor) debtors.shift();
   }
   return transfers;
+}
+
+// Exact up to this many people with a non-zero balance (2^16 subsets); greedy above it.
+const EXACT_LIMIT = 16;
+
+/**
+ * Fewest payments that settle everyone ("simplify debts"). The minimum is (people owed or owing) − (the most groups
+ * that can settle among themselves, i.e. disjoint subsets whose balances sum to zero), so: find that partition with a
+ * subset DP, then settle each group on its own (greedy within a group never needs more than size − 1 payments).
+ * ponytail: O(2^n · n) — exact for n ≤ 16 non-zero balances, greedy (usually optimal, not always) beyond that.
+ */
+export function simplify(net: Record<string, number>): Transfer[] {
+  const entries = Object.entries(net)
+    .map(([id, v]) => ({ id, minor: toMinor(v) }))
+    .filter((x) => x.minor !== 0)
+    .sort((a, b) => a.id.localeCompare(b.id));
+  const n = entries.length;
+  if (n > EXACT_LIMIT) return greedy(entries);
+  const full = (1 << n) - 1;
+  const sum = new Float64Array(1 << n);
+  for (let mask = 1; mask <= full; mask++) {
+    const low = mask & -mask;
+    sum[mask] = sum[mask ^ low] + entries[31 - Math.clz32(low)].minor;
+  }
+  // best[mask] = most zero-sum groups that `mask` splits into (removing people one at a time).
+  const best = new Int8Array(1 << n);
+  for (let mask = 1; mask <= full; mask++) {
+    let top = 0;
+    for (let rest = mask; rest; rest &= rest - 1) top = Math.max(top, best[mask ^ (rest & -rest)]);
+    best[mask] = top + (sum[mask] === 0 ? 1 : 0);
+  }
+  // Walk the best removal order back from everyone; each zero-sum prefix starts a new self-settling group.
+  const groups: number[][] = [];
+  for (let mask = full; mask; ) {
+    if (sum[mask] === 0) groups.push([]);
+    const want = best[mask] - (sum[mask] === 0 ? 1 : 0);
+    let pick = 0;
+    for (let rest = mask; rest; rest &= rest - 1) {
+      if (best[mask ^ (rest & -rest)] === want) {
+        pick = 31 - Math.clz32(rest & -rest);
+        break;
+      }
+    }
+    groups[groups.length - 1].push(pick);
+    mask ^= 1 << pick;
+  }
+  return groups.flatMap((g) => greedy(g.map((i) => entries[i])));
+}
+
+/**
+ * Who owes whom without simplifying: for every expense each participant owes the payer their share, netted per pair
+ * (A→B minus B→A), with recorded settlements paid off against it. This is what "simplify debts" improves on.
+ */
+export function pairwiseDebts(expenses: GroupExpense[], settlements: Settlement[] = []): Transfer[] {
+  const owed = new Map<string, number>(); // "from|to" -> minor units
+  const add = (from: string, to: string, minor: number) => {
+    if (from === to || !minor) return;
+    const [a, b] = from < to ? [from, to] : [to, from];
+    owed.set(`${a}|${b}`, (owed.get(`${a}|${b}`) ?? 0) + (from === a ? minor : -minor));
+  };
+  for (const e of expenses) for (const [id, share] of Object.entries(e.shares)) add(id, e.paidBy, toMinor(share));
+  for (const s of settlements) add(s.to, s.from, toMinor(s.amount)); // a payment cancels debt in that direction
+  return [...owed]
+    .filter(([, minor]) => minor !== 0)
+    .map(([key, minor]) => {
+      const [a, b] = key.split("|");
+      return minor > 0 ? { from: a, to: b, amount: fromMinor(minor) } : { from: b, to: a, amount: fromMinor(-minor) };
+    })
+    .sort((x, y) => y.amount - x.amount);
 }
 
 export function formatCurrency(amount: number, currency: string) {

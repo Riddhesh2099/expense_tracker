@@ -55,7 +55,7 @@ keystroke (one write per edit); any member edits any note, last write wins.
 | Path | What |
 |---|---|
 | `src/App.tsx` | The whole UI: auth screen, `/cli-login` page, form, categories + budgets, filters, charts, list |
-| `src/SplitPage.tsx`, `src/split.ts` | Split UI (`/split`, `/split?g=<id>`) and its pure money maths |
+| `src/SplitPage.tsx`, `src/split.ts`, `src/SplitCharts.tsx` | Split UI (`/split`, `/split?g=<id>`), its pure money maths (`simplify` = exact minimum payments up to 16 people, `pairwiseDebts` = unsimplified view), lazy usage charts |
 | `src/TripPage.tsx`, `src/tripCrypto.ts`, `src/currency.ts` | Trips UI, its encryption, exchange rates |
 | `src/lib.ts` | Pure helpers (money/date formatting, monthly totals, budgets, CSV) — keep logic here, testable |
 | `src/firebase.ts`, `src/types.ts` | Firebase init from `VITE_FIREBASE_*`; shared types |
@@ -95,7 +95,8 @@ Run lint, tests, rules tests and build before pushing. CI runs the same, plus `f
   `promptDialog` from `src/dialogs.ts` (native `<dialog>`), never `window.confirm/prompt`; tooltips are native popovers;
   every control has a label (visible, or `.visually-hidden`); spatial motion only under
   `prefers-reduced-motion: no-preference`.
-- Keep heavy code lazy: charts (`ExpenseCharts`, `TripSpending`), `SplitPage` and `TripPage` load via `React.lazy`.
+- Keep heavy code lazy: charts (`ExpenseCharts`, `TripSpending`, `SplitCharts`), `SplitPage` and `TripPage` load via `React.lazy`.
+  Chart series colors are the validated `--series-1..8` palette in `styles.css` (light + dark steps); a member keeps one color.
   Don't import them (or recharts) statically from `App.tsx`, and don't add recharts to `manualChunks`.
 - App Check (`src/firebase.ts`) turns on only when `VITE_RECAPTCHA_SITE_KEY` (reCAPTCHA v3) is set. Keep Firestore
   enforcement OFF in the console unless `ridv` gets an App Check debug token: the CLI's REST calls carry none.

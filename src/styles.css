@@ -22,9 +22,26 @@
   --glow-2: rgba(249, 115, 22, 0.12);
   --grad-general: linear-gradient(135deg, #2563eb, #7c3aed);
   --grad-trip: linear-gradient(135deg, #f97316, #db2777);
+  /* Chart series: validated categorical palette (dataviz validate_palette.js), fixed order, light steps. */
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --series-4: #f2a600;
+  --series-5: #ee7fac;
+  --series-6: #008a17;
+  --series-7: #6a4ce2;
+  --series-8: #ec4647;
 }
 
 :root[data-theme="dark"] {
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --series-3: #00a888;
+  --series-4: #d28e05;
+  --series-5: #e24d8b;
+  --series-6: #0aac23;
+  --series-7: #9887ef;
+  --series-8: #eb6263;
   color-scheme: dark;
   --bg: #0b1120;
   --text: #e2e8f0;
@@ -49,6 +66,14 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --series-3: #00a888;
+    --series-4: #d28e05;
+    --series-5: #e24d8b;
+    --series-6: #0aac23;
+    --series-7: #9887ef;
+    --series-8: #eb6263;
     color-scheme: dark;
     --bg: #0b1120;
     --text: #e2e8f0;
@@ -2557,4 +2582,50 @@ a.link-chip:hover {
 .budget-line .over {
   color: var(--danger);
   font-weight: 600;
+}
+
+/* Split group charts + their table view. */
+.split-charts {
+  margin-top: 16px;
+}
+.chart-heading {
+  align-items: center;
+  color: var(--muted);
+  display: flex;
+  font-size: 0.9rem;
+  gap: 6px;
+  margin: 14px 0 6px;
+}
+.chart-box {
+  width: 100%;
+}
+.split-table {
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+  margin-top: 14px;
+  width: 100%;
+}
+.split-table th,
+.split-table td {
+  border-top: 1px solid var(--line);
+  padding: 8px 6px;
+  text-align: right;
+}
+.split-table td {
+  white-space: nowrap;
+}
+.split-table th:first-child {
+  text-align: left;
+}
+.split-table thead th {
+  border-top: 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.split-table .neg {
+  color: var(--danger);
+}
+.split-table .pos {
+  color: var(--success);
 }

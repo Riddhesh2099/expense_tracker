@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, lazy, Suspense, useEffect, useMemo, useState } from "react";
 import {
   addDoc,
   arrayRemove,
@@ -20,9 +20,12 @@ import type { User } from "firebase/auth";
 import { ArrowRightLeft, Check, Plus, Trash2, Users } from "lucide-react";
 import { db } from "./firebase";
 import { formatInputDate } from "./lib";
-import { balances, computeShares, CURRENCIES, formatCurrency, parseMoney, simplify, type Member, type SplitMode } from "./split";
+import { balances, computeShares, CURRENCIES, formatCurrency, pairwiseDebts, parseMoney, simplify, type Member, type SplitMode } from "./split";
 import { confirmDialog } from "./dialogs";
 import type { Category } from "./types";
+
+// recharts stays out of the Split page bundle until a group with expenses is open.
+const SplitCharts = lazy(() => import("./SplitCharts"));
 
 type Group = {
   id: string;
@@ -175,7 +178,10 @@ function GroupView({ user, groupId, categories }: { user: User; groupId: string;
   }, [groupId]);
 
   const net = useMemo(() => (group ? balances(group.members, expenses, settlements) : {}), [group, expenses, settlements]);
-  const transfers = useMemo(() => simplify(net), [net]);
+  const [simplified, setSimplified] = useState(true);
+  const minimal = useMemo(() => simplify(net), [net]);
+  const pairwise = useMemo(() => pairwiseDebts(expenses, settlements), [expenses, settlements]);
+  const transfers = simplified ? minimal : pairwise;
 
   if (group === undefined) return <div className="centered">Loading...</div>;
   if (group === null) {
@@ -299,6 +305,21 @@ function GroupView({ user, groupId, categories }: { user: User; groupId: string;
             <ArrowRightLeft size={20} />
             <h2>Settle up</h2>
           </div>
+          {pairwise.length > 0 && (
+            <label className="toggle-row">
+              <input type="checkbox" checked={simplified} onChange={(e) => setSimplified(e.target.checked)} />
+              <span>
+                Simplify debts
+                <span className="hint">
+                  {" "}
+                  ·{" "}
+                  {minimal.length < pairwise.length
+                    ? `${minimal.length} payment${minimal.length === 1 ? "" : "s"} instead of ${pairwise.length}`
+                    : "already the fewest payments"}
+                </span>
+              </span>
+            </label>
+          )}
           {transfers.length ? (
             <div className="expense-list">
               {transfers.map((t) => (
@@ -356,6 +377,12 @@ function GroupView({ user, groupId, categories }: { user: User; groupId: string;
           </label>
         </section>
       </section>
+
+      {expenses.length > 0 && (
+        <Suspense fallback={<p className="hint">Loading charts…</p>}>
+          <SplitCharts members={g.members} expenses={expenses} currency={g.currency} meId={me?.id} />
+        </Suspense>
+      )}
 
       <section className="panel table-panel">
         <div className="panel-title">

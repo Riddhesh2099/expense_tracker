@@ -46,7 +46,8 @@ ridv add 450 Lunch -m Truffles -d yesterday -p upi -c food
   (default: all members); "me" means the user. Groups/members match by name or unique prefix.
 - v1 groups are owned by their creator; other members are name-only (no account). If the group has
   "add my share to Expenses" on (INR groups only), the user's share is also logged as a personal expense.
-- Maths lives in `src/split.ts` (minor-unit rounding, balances, greedy settle-up), shared by web + CLI.
+- Maths lives in `src/split.ts` (minor-unit rounding, balances, minimum-payments settle-up), shared by web + CLI.
+  `ridv split balances` suggests the fewest payments that settle everyone.
 
 ## What `ridv` can't do
 
